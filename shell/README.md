@@ -7,12 +7,12 @@
 
 <p align="center"><a href="https://www.youtube.com/watch?v=U_sVJ2BQKUo"><img src="https://img.youtube.com/vi/U_sVJ2BQKUo/hqdefault.jpg" alt="O-jarvis Shell demo video" width="560"></a><br><b><a href="https://www.youtube.com/watch?v=U_sVJ2BQKUo">▶ Demo video (2:56)</a></b>: filmed on a real Ubuntu with the real Meta models. Recorded runs and transcripts: <a href="docs/evidence">docs/evidence</a>.</p>
 
-Jarvis in your terminal, in your Chrome and on your desktop, for Ubuntu. It doesn't just talk: it acts on your web, your apps and your terminal, always with your approval, and every model it calls is a Meta model.
+Jarvis in your terminal, in your Chrome and on your desktop, for Ubuntu. It doesn't just talk: it acts on your web, your apps and your terminal, always with your approval, and every model it calls to answer, see and click is a Meta model.
 
 - **What it does.** `o-jarvis-shell` opens Jarvis in any folder: it reads at once (files, `git`, `df`…), proposes the commands that change something and runs them once you approve. A Chrome extension puts Jarvis next to the page you are reading and lets it click or fill fields in your tab. On the desktop, SAM 3.1 frames the buttons of any app and Jarvis clicks the right one through GNOME's portal; if the window is hidden (behind the terminal, say), it brings it back first through GNOME's Activities view, and you see the pointer glide to its target.
-- **Meta models only.** Muse Spark answers and sees, Muse Spark Open (on Baseten) takes over when it is down, Muse Wonder reviews code, Muse Voice Transcribe listens, SAM 3.1 finds what to click, and Meta's MMS voices speak, on your CPU. No other provider is ever called, even as a fallback.
+- **Meta models only.** Muse Spark answers and sees, Muse Spark Open (on Baseten) takes over when it is down, Muse Wonder reviews code, and SAM 3.1 finds what to click. No other provider answers, sees or clicks, even as a fallback. The voice is O-jarvis's own, the same in every profile: Whisper listens on your PC, Edge TTS speaks.
 - **Always with your approval.** Every shell command is classified by rules in code, not by the model: reading runs at once, acting waits for your `o`, destroying needs `oui` typed in full. Secrets never reach a model.
-- **Where your data goes.** Text goes to Meta's API (or to Baseten for Muse Spark Open), screenshots too when you ask Jarvis to look or click. Your voice leaves the PC only after you press the shortcut, the mic button or type `/voix`. Speech is synthesized on your machine.
+- **Where your data goes.** Text goes to Meta's API (or to Baseten for Muse Spark Open), screenshots too when you ask Jarvis to look or click. Your voice is transcribed on your PC; it goes online only if you pick Groq or Cartesia in O-jarvis's settings. Spoken answers are read by Edge TTS: their text goes to Microsoft's service.
 
 <p align="center"><sub>Built for the Meta Global AI Developer Hackathon (Oct 26 – Nov 4, 2026) · built on <a href="https://github.com/octavebahoun/O-jarvis">O-jarvis</a> · what was built during the event: <a href="HACKATHON.md">HACKATHON.md</a></sub></p>
 
@@ -21,7 +21,7 @@ Jarvis in your terminal, in your Chrome and on your desktop, for Ubuntu. It does
 [**O-jarvis**](https://github.com/octavebahoun/O-jarvis) existed before the hackathon (release v1.1.0, October 24, 2026): a desktop assistant for Ubuntu with a Python engine (FastAPI on `127.0.0.1`, memory, permission gate, audit journal, model router). Everything built during the event lives in this `shell/` folder of the O-jarvis repository; the snapshot the jury saw stays frozen in [octavebahoun/o-jarvis-shell](https://github.com/octavebahoun/o-jarvis-shell).
 
 - O-jarvis Shell is a Python package, `ojarvis_shell`, that declares O-jarvis as a dependency (`ojarvis-engine`, installed from the neighbouring [`engine/`](../engine) folder, see [`pyproject.toml`](pyproject.toml)).
-- The O-jarvis engine has a single extension point, `ojarvis.extension`. At start it loads [`ojarvis_shell/extension.py`](src/ojarvis_shell/extension.py), lends it its services (model router, memory, audit journal, tool registry, keyring) and lets it add its tools, API routes and voices.
+- The O-jarvis engine has a single extension point, `ojarvis.extension`. At start it loads [`ojarvis_shell/extension.py`](src/ojarvis_shell/extension.py), lends it its services (model router, memory, audit journal, tool registry, keyring) and lets it add its tools and API routes.
 - O-jarvis runs without this folder; the `.deb` ships both in one engine.
 
 ## Quickstart
@@ -71,7 +71,7 @@ O-jarvis Shell drives the real desktop: GNOME's portals for screen share and cli
    gst-inspect-1.0 pipewiresrc > /dev/null && command -v ffmpeg && echo ready
    ```
 
-3. **Open the O-jarvis app once** (`o-jarvis`, or from the app grid). Its welcome screen asks for everything at once: your keys, the "All Meta" profile, PC control and GNOME's two permissions (screen and pointer), Meta's voices, the Chrome extension. Then `o-jarvis-shell` works in any folder.
+3. **Open the O-jarvis app once** (`o-jarvis`, or from the app grid). Its welcome screen asks for everything at once: your keys, the "All Meta" profile, PC control and GNOME's two permissions (screen and pointer), the voice, the Chrome extension. Then `o-jarvis-shell` works in any folder.
 
 4. **Browser.** Use Google Chrome (tested). Ubuntu's Chromium is a snap, whose confinement may block the extension's bridge to the engine.
 
@@ -115,7 +115,7 @@ Jarvis never acts without asking, and neither does your system. Expect these pro
 
 What downloads the first time, with the default "All Meta" profile:
 
-- **Meta's MMS voices**, French and English (about 230 MB), at the first `/voix` or spoken answer. Nothing else is downloaded for voice: no Whisper, no wake word.
+- **The voice models** (O-jarvis's, the same in every profile): the wake word and Whisper small (about 490 MB), when the voice is turned on.
 - **Playwright's Chromium** (one download, into `~/.cache/ms-playwright`), the first time Jarvis browses the web with its own browser, if it is not there yet.
 
 Everything else runs through Meta's API with your key.
@@ -130,7 +130,7 @@ Real transcripts of the first terminal rows, recorded on November 2: [`docs/evid
 | Terminal | `Create notes.txt here with a shopping list: milk, eggs, rice, tea.` | A plan card with the diff, reviewed by Muse Wonder; nothing happens until you answer `o` |
 | Terminal | `Add a total() function to cart.py, then run the tests.` | The diff, reviewed by Muse Wonder, then the tests after your `o` |
 | Terminal | `/modele wonder`, then `Build a one-page site for a tea shop in this folder.` | Muse Wonder writes the site; the header shows `meta / muse-wonder-1.0`; `/modele auto` goes back |
-| Terminal | `/voix`, then speak | Muse Voice Transcribe listens, Muse Spark answers, MMS speaks in your language |
+| Terminal | `/voix`, then speak | Whisper transcribes on your PC, Muse Spark answers, Edge TTS speaks |
 | Terminal | `Click the Export as PDF button in LibreOffice.` | SAM 3.1 frames the buttons, Muse Spark picks one, you approve, GNOME clicks |
 | Terminal | `/partage`, then `What's on my screen?` | Live screen share, read by Muse Spark |
 | Chrome panel | `Open the latest article and summarize it.` | A click plan in your tab, then a summary |
@@ -143,8 +143,6 @@ Real transcripts of the first terminal rows, recorded on November 2: [`docs/evid
 | **Muse Spark 1.3** | Meta Model API | Every answer: shell mode and its plans, reading the screen and web pages (vision), picking what to click, watching a short screen recording |
 | **Muse Spark Open** (`muse-spark-open-1026`, open weights) | Baseten (partner inference) | Takes over every task when Muse Spark does not answer; answers every request after `/modele open` |
 | **Muse Wonder 1.0** | Meta Model API | Reviews each code edit before you approve it; takes over when the same command fails twice |
-| **Muse Voice Transcribe 1.0** | Meta Model API | Speech to text, after the shortcut, the mic button or `/voix` |
-| **MMS TTS**, French and English (`facebook/mms-tts-fra`, `facebook/mms-tts-eng`, open weights) | On your PC (ONNX Runtime, CPU) | Jarvis's voice: each sentence is spoken by the voice of its language |
 | **SAM 3.1** | Meta Model API | Frames the buttons and icons of a desktop app on a screenshot; in Chrome, the fallback for an element the page does not name |
 
 The "All Meta" profile ([`llm/meta_profile.py`](src/ojarvis_shell/llm/meta_profile.py)) lists only these routes; O-jarvis's router then refuses any other provider, and if no Meta model can answer, Jarvis says so.
@@ -168,7 +166,6 @@ Plain code and OS features, no AI model: the command classifier, secret masking,
 | [`src/ojarvis_shell/tools/`](src/ojarvis_shell/tools) | Tools added to O-jarvis: commands, sudo, tabs, screen actions, file edits, machine map |
 | [`src/ojarvis_shell/chrome/`](src/ojarvis_shell/chrome), [`extension/`](extension) | The bridge to Chrome and the extension itself |
 | [`src/ojarvis_shell/desktop/`](src/ojarvis_shell/desktop) | SAM 3.1 client, clicks, live share, recordings |
-| [`src/ojarvis_shell/voice/`](src/ojarvis_shell/voice), [`llm/`](src/ojarvis_shell/llm) | Meta's voices and transcription, the "All Meta" profile |
 | [`packaging/`](packaging), [`scripts/`](scripts) | The `o-jarvis-shell` command, the Chrome native host, dev scripts |
 | [`docs/evidence/`](docs/evidence) | Recorded runs on a real machine: terminal transcripts, and how they were recorded |
 | [`.env.example`](.env.example) | The keys the engine reads: Meta (required), Baseten (optional) |
@@ -186,8 +183,8 @@ The tests run on a simulated O-jarvis engine (`ojarvis.testing`), with fake mode
 
 - Linux only (Ubuntu with GNOME on Wayland for the desktop features).
 - The Chrome extension is loaded unpacked, not yet published on the Chrome Web Store.
-- Muse Voice Transcribe can take a few seconds for a short sentence.
+- Whisper, on the PC, takes about a second per sentence (Groq, with your key, about a third of a second).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). O-jarvis is MIT too; Meta's MMS voices are CC-BY-NC-4.0 (non-commercial use).
+MIT, see [LICENSE](LICENSE). O-jarvis is MIT too.

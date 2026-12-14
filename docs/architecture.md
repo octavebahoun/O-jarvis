@@ -60,15 +60,21 @@ flowchart LR
   W -- "score hésitant" --> V["Vérification<br/>Whisper local"]
   W -- "Hey Jarvis" --> D["Fin de phrase<br/>Silero VAD"]
   V -- "« Jarvis » trouvé" --> D
-  D --> S["Transcription<br/>Groq Whisper large-v3 (fr)<br/>relais : Cartesia, Whisper local"]
+  D --> S["Transcription<br/>Whisper small sur le PC<br/>au choix : Groq, Cartesia"]
   S --> L["Modèle de langage<br/>(routeur)"]
-  L -- "phrase par phrase" --> T["Synthèse<br/>Cartesia, Piper en repli"]
+  L -- "phrase par phrase" --> T["Synthèse<br/>Edge TTS ou Cartesia<br/>espeak-ng en secours"]
   T --> HP["Haut-parleur"]
   T -. "sous-titres" .-> UI["Interface"]
   Mic -. "parole pendant la réponse" .-> X["Interruption"]
 ```
 
-Le réveil et la détection de parole tournent sur la machine : aucun son ne la quitte avant « Hey Jarvis ». Ensuite, seule la phrase qui suit part chez Groq pour être transcrite (réglage « locale » : rien ne sort, Whisper tourne ici). Le micro reste écouté pendant que Jarvis parle, ce qui permet de l'interrompre.
+- **Sur la machine** : réveil, détection de parole, transcription (Whisper small).
+- **Aucun son ne sort** : sauf si tu choisis Groq ou Cartesia ; alors seule la phrase après « Hey Jarvis » part.
+- **Relais** : Groq bloqué (20 phrases par minute en gratuit) → Whisper sur le PC.
+- **La voix** : Edge TTS lit les réponses ; leur texte part chez Microsoft.
+- **Secours** : Cartesia muet → Edge ; Edge muet → espeak-ng, hors ligne.
+- **Même voix partout** : le profil de modèles ne la change pas.
+- **Interruption** : le micro reste écouté pendant que Jarvis parle.
 
 ## Jarvis agit
 
@@ -182,7 +188,7 @@ flowchart LR
 | Quoi | Où |
 |---|---|
 | Base SQLite (conversations, mémoire, vecteurs, traces) | `~/.local/share/o-jarvis/ojarvis.db` |
-| Modèles locaux (embeddings, réveil, Whisper, Piper) | `~/.cache/o-jarvis/models/` |
+| Modèles locaux (embeddings, réveil, Whisper) | `~/.cache/o-jarvis/models/` |
 | Logs du moteur | `~/.local/state/o-jarvis/logs/engine.log` |
 | Mesures de fluidité | `~/.local/state/o-jarvis/perf/` |
 | Clés | trousseau GNOME, service `o-jarvis` |
