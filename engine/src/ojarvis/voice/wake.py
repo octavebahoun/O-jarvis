@@ -67,17 +67,36 @@ _TARGETS = ("jarvis", "jarvi", "djarvis", "jervis")
 _INTERJECTIONS = {"hey", "he", "hei", "eh", "et", "e", "ok", "okay", "o", "ah", "hai", "hi"}
 _TOKEN = re.compile(r"[a-z]+")
 _ELISION = re.compile(r"^[bcdfghjklmnpqrstvwxz]{1,2}$")
+#: Fins de mot qui se prononcent « is » : « Parvice » s'entend « Parvis ».
+_SOUNDS_IS = re.compile(r"(?:ice|isse|iss|ise|ys|iz|ix)$")
+#: Ce qui reste de « Jarvis » coupé au début : « (p)arvis », « arvi », « (r)vis ».
+#: Volontairement étroit : « Service », « Paris » ou « Varice » ne sont pas retirés.
+_JARVIS_TAIL = re.compile(r"[a-z]{0,2}arvis?|r?vis")
+#: Juste après le mot coupé, Whisper met une virgule ou un point (« Parvice, quelle… »).
+#: Un trait d'union collé au mot suivant n'en est pas un : « Vice-président » reste entier.
+_PAUSE = re.compile(r"\s*(?:[,.;:!?…—–]|-(?=\s))")
 
 
 def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text.lower())
-    return "".join(c for c in decomposed if not unicodedata.combining(c))
+    """Minuscules sans accents, un caractère pour un : les positions trouvées valent pour
+    `text`. Ce qui s'étalerait sur plusieurs caractères (« … » → « ... ») reste tel quel."""
+    folded = []
+    for char in text:
+        decomposed = unicodedata.normalize("NFKD", char.lower())
+        plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+        folded.append(plain if len(plain) == 1 else char)
+    return "".join(folded)
 
 
 def _looks_like_jarvis(candidate: str, threshold: float = 0.75) -> bool:
     if len(candidate) < 4:
         return False
     return any(SequenceMatcher(None, candidate, t).ratio() >= threshold for t in _TARGETS)
+
+
+def _looks_like_jarvis_tail(word: str) -> bool:
+    """La fin de « Jarvis » quand l'audio a coupé son début : « Parvice », « Arvis », « Vis »."""
+    return _JARVIS_TAIL.fullmatch(_SOUNDS_IS.sub("is", word)) is not None
 
 
 def _tokens(text: str) -> list[tuple[str, int, int]]:
@@ -107,17 +126,34 @@ def mentions_jarvis(text: str) -> bool:
     return find_wake(text) is not None
 
 
-def strip_wake_words(text: str) -> str:
-    """Retire « Hey Jarvis » (et ses variantes) du début d'une transcription."""
+def _strip_wake_tail(text: str) -> str:
+    """Retire un début de phrase qui n'est que la fin de « Jarvis », suivie d'une pause.
+
+    Seulement juste après le mot de réveil : l'audio de la question commence parfois au
+    milieu de « Jarvis », et Whisper local en écrit la fin (« Parvice, quelle est… »).
+    """
+    tokens = _tokens(text)[:3]
+    for i, (word, _, end) in enumerate(tokens):
+        if any(w not in _INTERJECTIONS for w, _, _ in tokens[:i]):
+            break
+        if _looks_like_jarvis_tail(word) and _PAUSE.match(text, end):
+            return text[end:].lstrip(" ,.;:!?-—…'’\"").strip()
+    return text.strip()
+
+
+def strip_wake_words(text: str, *, after_wake: bool = False) -> str:
+    """Retire « Hey Jarvis » (et ses variantes) du début d'une transcription.
+
+    after_wake : la phrase suit tout juste le mot de réveil entendu ; on retire alors
+    aussi un premier mot qui n'est que la fin de « Jarvis » (« Parvice, … »).
+    """
     found = find_wake(text)
     if found is None:
-        return text.strip()
+        return _strip_wake_tail(text) if after_wake else text.strip()
     _, end = found
     prefix = _tokens(text[: found[0]])
     # Un « Hey » mal entendu (« him », « pay ») : un seul mot court devant « Jarvis ».
     misheard_hey = len(prefix) == 1 and len(prefix[0][0]) <= 4
     if not misheard_hey and any(word not in _INTERJECTIONS for word, _, _ in prefix):
         return text.strip()
-    # `_fold` garde la longueur des caractères latins : les positions valent pour `text`.
-    rest = text[end:] if len(_fold(text)) == len(text) else text
-    return rest.lstrip(" ,.;:!?-—…'’\"").strip()
+    return text[end:].lstrip(" ,.;:!?-—…'’\"").strip()

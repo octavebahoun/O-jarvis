@@ -101,10 +101,50 @@ def test_jarvis_far_in_the_sentence_is_not_a_wake_word() -> None:
         ("him Jarvis.", ""),
         ("pay Jarvis", ""),
         ("Mon ami Jarvis est là", "Mon ami Jarvis est là"),
+        # « … » s'écrit « ... » une fois décomposé : les positions restent justes.
+        ("Hey Jarvis… quelle heure est-il ?", "quelle heure est-il ?"),
+        ("Hey… Jarvis, quelle heure est-il ?", "quelle heure est-il ?"),
     ],
 )
 def test_wake_words_are_removed_from_the_request(text: str, expected: str) -> None:
     assert strip_wake_words(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Whisper local n'a entendu que la fin de « Hey Jarvis » (#26).
+        ("Parvice, quelle est la capitale du Bénin ?", "quelle est la capitale du Bénin ?"),
+        ("Arvis, quelle heure est-il ?", "quelle heure est-il ?"),
+        ("Vis. Rappelle-moi d'appeler Paul.", "Rappelle-moi d'appeler Paul."),
+        ("Et parvice, combien font 12 fois 8 ?", "combien font 12 fois 8 ?"),
+        ("Arvisse ! Quelle heure est-il ?", "Quelle heure est-il ?"),
+        ("Parvice - quelle heure est-il ?", "quelle heure est-il ?"),
+        # Un « … » dans la phrase ne bloque rien.
+        ("Parvice… quelle heure est-il ?", "quelle heure est-il ?"),
+        ("Parvice, je voulais… savoir l'heure.", "je voulais… savoir l'heure."),
+        ("Et… parvice, quelle heure est-il ?", "quelle heure est-il ?"),
+        ("Hey Jarvis, quelle heure est-il ?", "quelle heure est-il ?"),
+        # Un vrai premier mot reste : il ne ressemble pas à la fin de « Jarvis »…
+        ("Service, quelle heure est-il ?", "Service, quelle heure est-il ?"),
+        ("Paris, c'est loin d'ici ?", "Paris, c'est loin d'ici ?"),
+        ("Travis, ça va ?", "Travis, ça va ?"),
+        ("Varice, c'est grave ?", "Varice, c'est grave ?"),
+        # Un trait d'union collé au mot suivant n'est pas une pause.
+        ("Vice-président de quel pays est-il ?", "Vice-président de quel pays est-il ?"),
+        ("Vis-à-vis de qui ?", "Vis-à-vis de qui ?"),
+        # … ou n'est pas suivi d'une pause.
+        ("Parvice quelle heure est-il ?", "Parvice quelle heure est-il ?"),
+        ("Quelle heure est-il ?", "Quelle heure est-il ?"),
+    ],
+)
+def test_the_end_of_the_wake_word_is_removed_right_after_waking(text: str, expected: str) -> None:
+    assert strip_wake_words(text, after_wake=True) == expected
+
+
+def test_the_end_of_the_wake_word_stays_without_a_wake_word() -> None:
+    # Bouton micro ou relance : aucun « Jarvis » n'a été dit, la phrase reste entière.
+    assert strip_wake_words("Parvice, quelle heure est-il ?") == "Parvice, quelle heure est-il ?"
 
 
 # ---------------------------------------------------------------- phrases à dire

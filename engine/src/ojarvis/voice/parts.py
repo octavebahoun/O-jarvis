@@ -50,6 +50,7 @@ class VoiceParts:
     _listening: _Listening | None
     _turn: asyncio.Task[None] | None
     _turn_audio: list[Frame]
+    _turn_after_wake: bool
     _barge_since: float | None
     _listen_request: bool
     _dictation: asyncio.Future[str] | None
@@ -73,6 +74,7 @@ class VoiceParts:
             replay: bool,
             follow_up: bool = False,
             timeout_s: float | None = None,
+            after_wake: bool = False,
         ) -> None: ...
 
         # Portées par Turns (turn.py) :
@@ -85,4 +87,5 @@ class VoiceParts:
             retried: bool,
             stream: SttStream | None = None,
             speculative_engine: str = "whisper",
+            after_wake: bool = False,
         ) -> None: ...

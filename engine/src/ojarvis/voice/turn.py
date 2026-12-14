@@ -94,6 +94,7 @@ class Turns(VoiceParts):
         retried: bool,
         stream: SttStream | None = None,
         speculative_engine: str = "whisper",
+        after_wake: bool = False,
     ) -> None:
         try:
             await self._turn_steps(
@@ -103,6 +104,7 @@ class Turns(VoiceParts):
                 retried=retried,
                 stream=stream,
                 speculative_engine=speculative_engine,
+                after_wake=after_wake,
             )
         except asyncio.CancelledError:
             raise
@@ -165,6 +167,7 @@ class Turns(VoiceParts):
         retried: bool,
         stream: SttStream | None = None,
         speculative_engine: str = "whisper",
+        after_wake: bool = False,
     ) -> None:
         stt_started = utc_now()
         try:
@@ -178,7 +181,7 @@ class Turns(VoiceParts):
             self._end_dictation("")
             await self._speak(SPOKEN_STT_ERROR)
             return
-        text = strip_wake_words(transcript.text)
+        text = strip_wake_words(transcript.text, after_wake=after_wake)
         if not _meaningful(text, transcript):
             self._turn = None
             if not retried:

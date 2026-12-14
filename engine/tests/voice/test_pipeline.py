@@ -229,6 +229,42 @@ async def test_push_to_talk_needs_no_wake_word() -> None:
         assert "voice.wake" not in r.types()
 
 
+async def test_the_end_of_the_wake_word_is_not_shown_in_the_request() -> None:
+    # Sans clé Groq, Whisper local transcrit parfois la fin de « Hey Jarvis » (#26).
+    audio = build_audio(("silence", 0.5), ("wake", 0.8), ("speech", 1.2))
+    stt = FakeSTT(["Parvice, quelle est la capitale du Bénin ?"])
+    async with rig(audio, stt=stt) as r:
+        await wait_until(lambda: r.pipeline.last_report is not None)
+        report = r.pipeline.last_report
+        assert report is not None
+        assert report.text == "quelle est la capitale du Bénin ?"
+        assert r.chat.calls[0]["text"] == "quelle est la capitale du Bénin ?"
+
+
+async def test_the_end_of_the_wake_word_stays_out_when_the_sentence_goes_on() -> None:
+    # Une pause, puis la suite pendant que Jarvis réfléchit : le tour repart avec toute la
+    # phrase, qui recommence au mot de réveil.
+    audio = build_audio(
+        ("silence", 0.5), ("wake", 0.8), ("speech", 1.0), ("silence", 0.6), ("speech", 1.0)
+    )
+    stt = FakeSTT(["Parvice, quelle est la capitale", "Parvice, quelle est la capitale du Bénin ?"])
+    async with rig(audio, stt=stt, chat=FakeChat(hang=True)) as r:
+        await wait_until(lambda: len(r.chat.calls) == 2, limit=10)
+        interrupted = [e.payload["by"] for e in r.events if e.type == "voice.interrupted"]
+        assert interrupted == ["suite de la phrase"]
+        assert r.chat.calls[1]["text"] == "quelle est la capitale du Bénin ?"
+
+
+async def test_push_to_talk_keeps_a_first_word_like_the_end_of_jarvis() -> None:
+    audio = build_audio(("silence", 0.5), ("speech", 1.0))
+    async with rig(audio, stt=FakeSTT(["Parvice, quelle heure est-il ?"])) as r:
+        r.pipeline.listen_now()
+        await wait_until(lambda: r.pipeline.last_report is not None)
+        report = r.pipeline.last_report
+        assert report is not None
+        assert report.text == "Parvice, quelle heure est-il ?"
+
+
 async def test_a_hesitant_wake_word_is_checked_by_transcription() -> None:
     audio = build_audio(("silence", 0.5), ("wake", 0.8), ("silence", 0.4), ("speech", 1.0))
     stt = FakeSTT(["Et Jarvi,", "quelle heure est-il ?"])

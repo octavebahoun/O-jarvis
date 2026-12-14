@@ -39,6 +39,8 @@ class _Listening:
     follow_up: bool = False
     #: Déjà relancé une fois après une transcription vide (« Hey Jarvis » … silence).
     retried: bool = False
+    #: L'écoute s'ouvre sur le mot de réveil : la fin de « Jarvis » peut être transcrite.
+    after_wake: bool = False
     #: Transcription en ligne : l'audio y part pendant la phrase.
     stream: SttStream | None = None
     #: Trames retenues pendant une courte pause (envoyées si la parole reprend).
@@ -94,7 +96,7 @@ class Listening(VoiceParts):
             self._bus.publish("voice.wake", {"score": round(score, 3), "verified": verified})
         )
         self._spawn(self._tts.warm_up())
-        self._start_listening(at, replay=True)
+        self._start_listening(at, replay=True, after_wake=True)
 
     def _recent_audio(self, seconds: float) -> Pcm:
         count = max(1, int(seconds / FRAME_S))
@@ -102,11 +104,17 @@ class Listening(VoiceParts):
         return np.concatenate([f.pcm for f in frames])
 
     def _start_listening(
-        self, at: float, *, replay: bool, follow_up: bool = False, timeout_s: float | None = None
+        self,
+        at: float,
+        *,
+        replay: bool,
+        follow_up: bool = False,
+        timeout_s: float | None = None,
+        after_wake: bool = False,
     ) -> None:
         self._vad.reset()
         self._endpointer.reset(at, timeout_s=timeout_s)
-        self._listening = _Listening(opened_at=at, follow_up=follow_up)
+        self._listening = _Listening(opened_at=at, follow_up=follow_up, after_wake=after_wake)
         self._barge_since = None
         self._set_state(VoiceState.LISTENING)
         if replay:
@@ -202,6 +210,7 @@ class Listening(VoiceParts):
         audio = self._utterance_audio(listening)
         self._listening = None
         self._turn_audio = list(listening.frames)
+        self._turn_after_wake = listening.after_wake
         self._set_state(VoiceState.THINKING)
         self._turn = asyncio.create_task(
             self._run_turn(
@@ -211,6 +220,7 @@ class Listening(VoiceParts):
                 retried=listening.retried,
                 stream=listening.stream,
                 speculative_engine=listening.speculative_engine,
+                after_wake=listening.after_wake,
             )
         )
 
@@ -237,7 +247,12 @@ class Listening(VoiceParts):
             previous = self._turn_audio
             await self._cancel_turn(by="suite de la phrase")
             after = previous[-1].at if previous else since - FRAME_S
-            self._start_listening(previous[0].at if previous else since, replay=False)
+            # Les trames reprises recommencent au mot de réveil, s'il ouvrait la phrase.
+            self._start_listening(
+                previous[0].at if previous else since,
+                replay=False,
+                after_wake=self._turn_after_wake and bool(previous),
+            )
             if self._listening is not None:
                 self._listening.frames = previous + [f for f in self._history if f.at > after]
                 self._endpointer.speaking = True

@@ -83,6 +83,8 @@ class VoicePipeline(Listening, Turns):
         self._listening: _Listening | None = None
         self._turn: asyncio.Task[None] | None = None
         self._turn_audio: list[Frame] = []
+        #: Le tour en cours a commencé sur le mot de réveil (sa fin peut être transcrite).
+        self._turn_after_wake = False
         self._barge_since: float | None = None
         self._listen_request = False
         #: Une dictée du terminal en attente (#10) : la prochaine phrase lui revient, sans
