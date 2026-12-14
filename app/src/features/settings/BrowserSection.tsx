@@ -230,7 +230,23 @@ function RevokeAll({ count, disabled }: { count: number; disabled: boolean }) {
   );
 }
 
-function GrantRow({ grant, disabled }: { grant: BrowserGrant; disabled: boolean }) {
+/** Un autre domaine autorisé dont celui-ci est un sous-domaine : il le couvre encore. */
+function coveringGrant(domain: string, grants: BrowserGrant[]): string | undefined {
+  return grants
+    .map((g) => g.domain)
+    .filter((d) => domain.endsWith(`.${d}`))
+    .sort()[0];
+}
+
+function GrantRow({
+  grant,
+  coveredBy,
+  disabled,
+}: {
+  grant: BrowserGrant;
+  coveredBy: string | undefined;
+  disabled: boolean;
+}) {
   const revoke = useRevokeCookies();
   return (
     <li className={styles.secret}>
@@ -250,7 +266,11 @@ function GrantRow({ grant, disabled }: { grant: BrowserGrant; disabled: boolean 
             </Button>
           }
           title={`Révoquer l'accès à ${grant.domain} ?`}
-          description="Jarvis efface ses cookies pour ce domaine et n'y utilisera plus ta session. Tu pourras le reconnecter plus tard."
+          description={
+            coveredBy
+              ? `${grant.domain} reste couvert par ${coveredBy} : Jarvis y utilisera encore ta session. Révoque ${coveredBy} pour couper aussi ce site.`
+              : "Jarvis efface ses cookies pour ce domaine et n'y utilisera plus ta session. Tu pourras le reconnecter plus tard."
+          }
           confirmLabel="Révoquer"
           cancelLabel="Garder"
           onConfirm={() => {
@@ -318,7 +338,12 @@ export function BrowserSection() {
           <>
             <ul className={styles.secrets} aria-label="Domaines autorisés">
               {state.grants.map((grant) => (
-                <GrantRow key={grant.domain} grant={grant} disabled={disabled} />
+                <GrantRow
+                  key={grant.domain}
+                  grant={grant}
+                  coveredBy={coveringGrant(grant.domain, state.grants)}
+                  disabled={disabled}
+                />
               ))}
             </ul>
             {state.grants.length > 1 && (
