@@ -39,7 +39,7 @@ from ojarvis.browser.cookies import (
 from ojarvis.browser.live import LiveView
 from ojarvis.browser.proxy import GuardProxy
 from ojarvis.browser.session import BrowserSession
-from ojarvis.browser.vault import CookieVault, normalize_domain
+from ojarvis.browser.vault import CookieVault, in_domain, normalize_domain
 from ojarvis.core.clock import utc_now
 from ojarvis.core.errors import InvalidInputError, NotFoundError, UpstreamError
 from ojarvis.core.logs import get_logger
@@ -243,8 +243,9 @@ class BrowserAccess:
         return BatchImport(imported, failed, level)
 
     async def revoke_all(self) -> list[str]:
-        """Révoque tous les domaines autorisés ; chacun est noté au journal."""
-        domains = sorted(self._granted)
+        """Révoque tous les domaines autorisés ; chacun est noté au journal. Les parents
+        d'abord : aucun n'est dit « encore couvert » par un domaine révoqué juste après."""
+        domains = sorted(self._granted, key=lambda d: (d.count("."), d))
         for domain in domains:
             await self.revoke(domain)
         return domains
@@ -253,7 +254,13 @@ class BrowserAccess:
         domain = normalize_domain(raw_domain)
         if domain not in self._granted:
             raise NotFoundError("Aucune autorisation pour ce domaine.")
-        removed = await self.session.change_vault(lambda: self._vault.remove_domain(domain))
+        # Les cookies dont un autre domaine autorisé a besoin restent (#35).
+        others = self._granted - {domain}
+        removed = await self.session.change_vault(
+            lambda: self._vault.remove_domain(domain, keep=others)
+        )
+        # Un domaine parent encore autorisé couvre celui-ci : le dire, sans prétendre couper.
+        covering = sorted(g for g in others if in_domain(domain, g))
         now = utc_now()
 
         def write(session: Session) -> None:
@@ -263,12 +270,15 @@ class BrowserAccess:
 
         await self._db.run(write)
         self._granted.discard(domain)
+        summary = f"Accès à ta session sur {domain} révoqué"
+        if covering:
+            summary = f"Autorisation de {domain} retirée ; le site reste couvert par {covering[0]}"
         await self._journal.append(
             actor="utilisateur",
             action="navigateur.cookies_revoques",
             level=2,
-            summary=f"Accès à ta session sur {domain} révoqué",
-            details={"domaine": domain, "cookies_effaces": removed},
+            summary=summary,
+            details={"domaine": domain, "cookies_effaces": removed, "reste_couvert_par": covering},
         )
         await self._bus.publish("browser.grants_changed", {"domain": domain, "granted": False})
         return removed
