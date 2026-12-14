@@ -163,14 +163,20 @@ class CookieVault:
         self.save(current)
         return len(fresh["cookies"])
 
-    def remove_domain(self, domain: str) -> int:
+    def remove_domain(self, domain: str, *, keep: Iterable[str] = ()) -> int:
+        """Efface les cookies et le stockage local utiles à `domain`, sauf ceux dont un
+        domaine encore autorisé (`keep`) a besoin : « .exemple.fr » reste tant que
+        app.exemple.fr est autorisé. Révoquer un domaine ne touche pas les autres (#35)."""
+        kept = tuple(keep)
+
+        def goes(host: str) -> bool:
+            return related(host, domain) and not any(related(host, k) for k in kept)
+
         state = self.load()
         before = len(state["cookies"])
-        state["cookies"] = [c for c in state["cookies"] if not related(cookie_domain(c), domain)]
+        state["cookies"] = [c for c in state["cookies"] if not goes(cookie_domain(c))]
         state["origins"] = [
-            o
-            for o in state["origins"]
-            if not related(_origin_host(str(o.get("origin", ""))), domain)
+            o for o in state["origins"] if not goes(_origin_host(str(o.get("origin", ""))))
         ]
         self.save(state)
         return before - len(state["cookies"])

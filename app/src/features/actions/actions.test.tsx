@@ -371,6 +371,36 @@ describe("Réglages du navigateur", () => {
     });
   });
 
+  it("révoquer un domaine encore couvert par son parent le dit", async () => {
+    const grant = { source: "chrome", imported_at: "2026-10-15T10:00:00Z", count: 1 };
+    const nested: BrowserState = {
+      ...state,
+      grants: [
+        { ...grant, domain: "exemple.fr" },
+        { ...grant, domain: "app.exemple.fr" },
+      ],
+    };
+    const { client } = fakeEngine((method, path) => {
+      if (path === "/v1/browser" && method === "GET") return [200, nested];
+      if (path === "/v1/settings")
+        return [200, { reduced_motion: "system", sphere_quality: "auto" }];
+      return [200, []];
+    });
+    const user = userEvent.setup();
+    renderScreen(<SettingsScreen />, { client, path: "/?section=navigateur" });
+    const list = await screen.findByRole("list", { name: "Domaines autorisés" });
+    const child = within(list).getByText("app.exemple.fr").closest("li") as HTMLElement;
+    await user.click(within(child).getByRole("button", { name: "Révoquer" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Révoquer l'accès à app.exemple.fr ?",
+    });
+    expect(dialog).toHaveTextContent("app.exemple.fr reste couvert par exemple.fr");
+    await user.click(within(dialog).getByRole("button", { name: "Garder" }));
+    const parent = within(list).getByText("exemple.fr").closest("li") as HTMLElement;
+    await user.click(within(parent).getByRole("button", { name: "Révoquer" }));
+    expect(await screen.findByRole("alertdialog")).not.toHaveTextContent("reste couvert");
+  });
+
   it("révoque tout d'un coup après confirmation", async () => {
     const two: BrowserState = {
       ...state,
