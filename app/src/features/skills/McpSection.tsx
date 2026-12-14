@@ -26,6 +26,9 @@ const STATUS: Record<string, string> = {
   désactivé: "Désactivé",
 };
 
+/** Outils montrés après un essai ; le reste est replié (un serveur peut en avoir des centaines). */
+const TOOLS_SHOWN = 10;
+
 /** « 6 outils : 5 en lecture, 1 en action » */
 function toolSummary(tools: McpTool[]): string {
   const counts = new Map<string, number>();
@@ -129,8 +132,12 @@ function ResultCard({ entry, online }: { entry: McpRegistryEntry; online: boolea
     ),
   };
   const missing = settings.some((s) => s.required && !values[s.name]);
+  const [allTools, setAllTools] = useState(false);
   const result = probe.data;
   const error = probe.error ?? install.error;
+  const installed = Boolean(entry.installed_id) || install.isSuccess;
+  const tools =
+    result?.ok && !allTools ? result.tools.slice(0, TOOLS_SHOWN) : (result?.tools ?? []);
   return (
     <article className={styles.card} aria-labelledby={titleId}>
       <header className={styles.cardHead}>
@@ -186,13 +193,55 @@ function ResultCard({ entry, online }: { entry: McpRegistryEntry; online: boolea
                 Essai réussi en {result.seconds.toLocaleString("fr-FR")} s :{" "}
                 {toolSummary(result.tools)}.
               </p>
+              {entry.option && !installed && (
+                <div className={styles.cardActions}>
+                  <span className={styles.status} data-status="pret">
+                    Pas encore installé
+                  </span>
+                  <ConfirmDialog
+                    trigger={
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={!online}
+                        busy={install.isPending}
+                      >
+                        Installer…
+                      </Button>
+                    }
+                    title={`Installer «\u00a0${entry.title}\u00a0» v${entry.version} ?`}
+                    description={`Jarvis pourra utiliser ses ${result.tools.length} outils : ${toolSummary(result.tools)}. Chaque action attendra ta validation. Il tourne ${entry.option.where}.`}
+                    confirmLabel="Installer"
+                    onConfirm={() => {
+                      install.mutate(request);
+                    }}
+                  />
+                </div>
+              )}
+              {install.isSuccess && (
+                <p className={styles.tests} data-ok="true">
+                  Installé : Jarvis peut maintenant s&apos;en servir.
+                </p>
+              )}
               <ul className={styles.tools} aria-label={`Outils de ${entry.title}`}>
-                {result.tools.map((t) => (
+                {tools.map((t) => (
                   <li key={t.name}>
                     <code className={styles.toolName}>{t.name}</code> — {LEVEL_NAME[t.level]}
                   </li>
                 ))}
               </ul>
+              {result.tools.length > TOOLS_SHOWN && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={allTools}
+                  onClick={() => {
+                    setAllTools((v) => !v);
+                  }}
+                >
+                  {allTools ? "Replier la liste" : `Voir les ${result.tools.length} outils`}
+                </Button>
+              )}
             </>
           ) : (
             <p className={styles.tests} data-ok="false">
@@ -206,7 +255,7 @@ function ResultCard({ entry, online }: { entry: McpRegistryEntry; online: boolea
           {describeError(error)}
         </p>
       )}
-      {entry.option && !entry.installed_id && (
+      {entry.option && !installed && (
         <div className={styles.cardActions}>
           <Button
             size="sm"
@@ -216,23 +265,8 @@ function ResultCard({ entry, online }: { entry: McpRegistryEntry; online: boolea
               probe.mutate(request);
             }}
           >
-            Essayer
+            Essayer (sans installer)
           </Button>
-          {result?.ok && (
-            <ConfirmDialog
-              trigger={
-                <Button size="sm" variant="primary" disabled={!online} busy={install.isPending}>
-                  Installer…
-                </Button>
-              }
-              title={`Installer «\u00a0${entry.title}\u00a0» v${entry.version} ?`}
-              description={`Jarvis pourra utiliser ses ${result.tools.length} outils : ${toolSummary(result.tools)}. Chaque action attendra ta validation. Il tourne ${entry.option.where}.`}
-              confirmLabel="Installer"
-              onConfirm={() => {
-                install.mutate(request);
-              }}
-            />
-          )}
         </div>
       )}
     </article>

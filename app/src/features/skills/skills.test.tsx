@@ -138,7 +138,12 @@ const WIKI: McpRegistryEntry = {
   installed_id: null,
 };
 
-function mcpEngine(installed: McpServerInfo[], found: McpRegistryEntry[]) {
+const TWO_TOOLS = [
+  { name: "wikipedia_get_summary", level: 1 },
+  { name: "wikipedia_edit", level: 2 },
+];
+
+function mcpEngine(installed: McpServerInfo[], found: McpRegistryEntry[], tools = TWO_TOOLS) {
   return fakeEngine((method, path, body) => {
     if (path === "/v1/skills") return [200, []];
     if (path === "/v1/mcp/servers" && method === "GET") return [200, installed];
@@ -148,10 +153,7 @@ function mcpEngine(installed: McpServerInfo[], found: McpRegistryEntry[]) {
         200,
         {
           ok: true,
-          tools: [
-            { name: "wikipedia_get_summary", level: 1 },
-            { name: "wikipedia_edit", level: 2 },
-          ],
+          tools,
           error: null,
           runner: "bubblewrap",
           seconds: 9.8,
@@ -176,12 +178,14 @@ describe("Serveurs MCP", () => {
     const key = within(card).getByLabelText(/WIKI_KEY/);
     expect(key).toHaveAttribute("type", "password");
     // Clé obligatoire : pas d'essai sans elle.
-    expect(within(card).getByRole("button", { name: "Essayer" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Essayer (sans installer)" })).toBeDisabled();
     await user.type(key, "cle-secrete");
-    await user.click(within(card).getByRole("button", { name: "Essayer" }));
+    await user.click(within(card).getByRole("button", { name: "Essayer (sans installer)" }));
     expect(await within(card).findByText(/Essai réussi/)).toHaveTextContent(
       "2 outils : 1 en lecture, 1 en action",
     );
+    // L'essai n'installe pas : c'est dit, et « Installer… » est juste à côté.
+    expect(within(card).getByText("Pas encore installé")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/v1/mcp/probe")?.body).toEqual({
       name: WIKI.name,
       version: "0.2.6",
@@ -197,6 +201,34 @@ describe("Serveurs MCP", () => {
         calls.find((c) => c.path === "/v1/mcp/servers" && c.method === "POST")?.body,
       ).toMatchObject({ double_confirm: true, secrets: { WIKI_KEY: "cle-secrete" } });
     });
+    expect(await within(card).findByText(/Installé : Jarvis peut/)).toBeInTheDocument();
+    expect(within(card).queryByText("Pas encore installé")).not.toBeInTheDocument();
+  });
+
+  it("replie une longue liste d'outils sous le bouton « Installer… »", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 929 }, (_, i) => ({ name: `outil_${i}`, level: 1 }));
+    const { client } = mcpEngine(
+      [],
+      [{ ...WIKI, option: WIKI.option && { ...WIKI.option, settings: [] } }],
+      many,
+    );
+    renderScreen(<SkillsScreen />, { client });
+    await user.type(await screen.findByLabelText("Chercher dans le registre MCP officiel"), "wiki");
+    await user.click(screen.getByRole("button", { name: "Chercher" }));
+    const card = await screen.findByRole("article", { name: /wikipedia-mcp-server/ });
+    await user.click(within(card).getByRole("button", { name: "Essayer (sans installer)" }));
+    const list = await within(card).findByRole("list", { name: /Outils de/ });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(10);
+    // « Installer… » arrive avant la liste, pas sous les 929 lignes.
+    const install = within(card).getByRole("button", { name: "Installer…" });
+    expect(install.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(within(card).getByRole("button", { name: "Voir les 929 outils" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(929);
+    expect(within(card).getByRole("button", { name: "Replier la liste" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   });
 
   it("dit pourquoi un serveur ne peut pas tourner ici", async () => {
@@ -207,7 +239,9 @@ describe("Serveurs MCP", () => {
     await user.type(await screen.findByLabelText("Chercher dans le registre MCP officiel"), "wiki");
     await user.click(screen.getByRole("button", { name: "Chercher" }));
     expect(await screen.findByText(/Impossible ici : Docker est nécessaire/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Essayer" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Essayer (sans installer)" }),
+    ).not.toBeInTheDocument();
   });
 
   it("montre un serveur installé et le désactive", async () => {

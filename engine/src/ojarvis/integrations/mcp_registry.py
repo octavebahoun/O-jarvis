@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import re
 import shutil
 import time
@@ -42,6 +43,10 @@ from ojarvis.security.secrets import SecretBackend
 from ojarvis.tools.guards import check_public_url
 
 log = get_logger(__name__)
+
+#: Un essai réussi reste valable ce temps-là : « Installer » juste après ne relance pas
+#: le serveur (avec npx et des centaines d'outils, un second essai peut être très long).
+PROBE_VALID_S = 600.0
 
 #: Ce qu'un lanceur rend : la cible de `mcp.Client` pour (façon de lancer, identifiant, réglages).
 Launcher = Callable[[InstallOption, str, dict[str, str]], Any]
@@ -116,6 +121,20 @@ def _clean(value: str, name: str) -> str:
     return cleaned
 
 
+def _fingerprint(
+    entry: RegistryEntry, option: InstallOption, runtimes: Runtimes, env: Mapping[str, str]
+) -> str:
+    """Empreinte d'un essai : le serveur, sa version, la façon de le lancer ici (l'option
+    choisie, et Docker, bubblewrap ou en ligne) et ses réglages (clés comprises, hachées).
+    Docker arrêté entre l'essai et « Installer » : l'empreinte change, l'essai est refait."""
+    digest = hashlib.sha256()
+    launch = (entry.name, entry.version, option.kind, option.identifier, runtimes.runner(option))
+    for part in (*launch, *(f"{k}={v}" for k, v in sorted(env.items()))):
+        digest.update(part.encode())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def environment(
     option: InstallOption, variables: Mapping[str, str], secrets: Mapping[str, str]
 ) -> dict[str, str]:
@@ -171,6 +190,8 @@ class McpRegistryService:
         #: Dernier état connu de Docker et de bubblewrap (pour décrire sans attendre).
         self.last_runtimes: Runtimes | None = None
         self._installed: dict[str, InstalledServer] = {}
+        #: Essais réussis récents (empreinte → moment, résultat), sans aucune valeur en clair.
+        self._probes: dict[str, tuple[float, ProbeResult]] = {}
         self._lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ démarrage
@@ -252,9 +273,36 @@ class McpRegistryService:
             await connection.close()
         seconds = round(time.perf_counter() - started, 1)
         runner = runtimes.runner(option) if self._launcher is None else "essai"
+        key = _fingerprint(entry, option, runtimes, env)
         if not ready:
+            self._probes.pop(key, None)
+            log.info("mcp_probe_failed", server=server_id, seconds=seconds, error=error)
             return ProbeResult(False, [], error or "le serveur ne démarre pas", runner, seconds)
-        return ProbeResult(True, tools, None, runner, seconds)
+        result = ProbeResult(True, tools, None, runner, seconds)
+        self._probes[key] = (time.monotonic(), result)
+        log.info("mcp_probe_ok", server=server_id, seconds=seconds, tools=len(tools))
+        return result
+
+    def _recent_probe(
+        self,
+        entry: RegistryEntry,
+        option: InstallOption,
+        runtimes: Runtimes,
+        variables: Mapping[str, str] | None,
+        secrets: Mapping[str, str] | None,
+    ) -> ProbeResult | None:
+        """L'essai réussi juste avant, lancé de la même façon avec exactement les mêmes
+        réglages (sinon rien)."""
+        env = environment(option, variables or {}, secrets or {})
+        key = _fingerprint(entry, option, runtimes, env)
+        found = self._probes.get(key)
+        if found is None:
+            return None
+        at, result = found
+        if time.monotonic() - at > PROBE_VALID_S:
+            self._probes.pop(key, None)
+            return None
+        return result
 
     async def install(
         self,
@@ -265,48 +313,81 @@ class McpRegistryService:
     ) -> InstalledServer:
         """Essai isolé ; s'il réussit, le serveur est enregistré et ses outils deviennent
         utilisables (chacun à son niveau)."""
-        async with self._lock:
-            entry, option, _ = await self.plan(name, version)
-            if self._existing_id(entry.name) is not None:
-                raise ConflictError(f"« {entry.title} » est déjà installé : retire-le d'abord.")
-            result = await self.probe(name, version, variables, secrets)
-            if not result.ok:
-                raise UnavailableError(f"L'essai de « {entry.title} » a échoué : {result.error}.")
-            server_id = local_id(entry.name, set(self._installed))
-            secret_names = [v.name for v in option.env if v.secret and (secrets or {}).get(v.name)]
-            plain = {k: _clean(v, k) for k, v in (variables or {}).items() if v}
-            await anyio.to_thread.run_sync(
-                self._store_secrets, server_id, secrets or {}, secret_names
+        step = "début"
+        log.info("mcp_install_started", registry=name, version=version)
+        try:
+            async with self._lock:
+                step = "fiche du registre"
+                entry, option, runtimes = await self.plan(name, version)
+                if self._existing_id(entry.name) is not None:
+                    raise ConflictError(f"« {entry.title} » est déjà installé : retire-le d'abord.")
+                step = "essai"
+                result = self._recent_probe(entry, option, runtimes, variables, secrets)
+                if result is None:
+                    result = await self.probe(name, version, variables, secrets)
+                else:
+                    log.info("mcp_install_reuses_probe", registry=name, tools=len(result.tools))
+                if not result.ok:
+                    raise UnavailableError(
+                        f"L'essai de « {entry.title} » a échoué : {result.error}."
+                    )
+                step = "enregistrement"
+                server = await self._register(entry, option, result, variables, secrets)
+                step = "branchement"
+                await self._attach(server)
+        except asyncio.CancelledError:
+            # Fenêtre fermée ou requête coupée : l'installation n'a pas abouti, on le note.
+            log.warning("mcp_install_interrupted", registry=name, version=version, step=step)
+            raise
+        except Exception as exc:
+            log.warning(
+                "mcp_install_failed", registry=name, version=version, step=step, error=str(exc)
             )
-            now = utc_now()
-            row = McpServer(
-                id=server_id,
-                registry_name=entry.name,
-                title=entry.title,
-                description=entry.description,
-                version=entry.version,
-                option=option.to_json(),
-                variables=plain,
-                secrets={"names": secret_names},
-                tools=result.tools,
-                enabled=True,
-                installed_at=now,
-                updated_at=now,
-            )
-
-            def write(session: Session) -> InstalledServer:
-                session.add(row)
-                session.flush()
-                return _record(row)
-
-            server = await self._db.run(write)
-            self._installed[server.id] = server
-            await self._attach(server)
+            raise
         # Démarré tout de suite : ses outils et leurs niveaux sont connus dès le premier appel.
         with contextlib.suppress(Exception):
             await self._manager.ensure(server.id)
         log.info("mcp_installed", server=server.id, version=server.version, kind=option.kind)
         await self._publish("mcp.installed", server)
+        return server
+
+    async def _register(
+        self,
+        entry: RegistryEntry,
+        option: InstallOption,
+        result: ProbeResult,
+        variables: Mapping[str, str] | None,
+        secrets: Mapping[str, str] | None,
+    ) -> InstalledServer:
+        """Les clés au trousseau, le serveur en base ; il rejoint la liste des installés."""
+        server_id = local_id(entry.name, set(self._installed))
+        secret_names = [v.name for v in option.env if v.secret and (secrets or {}).get(v.name)]
+        plain = {k: _clean(v, k) for k, v in (variables or {}).items() if v}
+        await anyio.to_thread.run_sync(self._store_secrets, server_id, secrets or {}, secret_names)
+        now = utc_now()
+        row = McpServer(
+            id=server_id,
+            registry_name=entry.name,
+            title=entry.title,
+            description=entry.description,
+            version=entry.version,
+            option=option.to_json(),
+            variables=plain,
+            secrets={"names": secret_names},
+            tools=result.tools,
+            enabled=True,
+            installed_at=now,
+            updated_at=now,
+        )
+
+        def write(session: Session) -> InstalledServer:
+            session.add(row)
+            session.flush()
+            return _record(row)
+
+        server = await self._db.run(write)
+        self._installed[server.id] = server
+        log.info("mcp_install_saved", server=server.id, tools=len(result.tools))
         return server
 
     async def set_enabled(self, server_id: str, enabled: bool) -> InstalledServer:

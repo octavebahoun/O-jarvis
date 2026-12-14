@@ -339,6 +339,73 @@ def test_search_try_install_use_then_remove(
     ]
 
 
+async def test_the_registry_is_asked_again_when_it_times_out() -> None:
+    attempts: list[str] = []
+
+    def route(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.url.path)
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("lent", request=request)
+        return httpx.Response(200, json={"servers": [WIKI_ENTRY]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(route)) as http:
+        found = await registry.search(http, "wikipedia")
+    assert [e.name for e in found] == [WIKI]
+    assert len(attempts) == 2
+
+
+async def test_the_registry_gives_up_after_a_second_timeout() -> None:
+    def route(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("lent", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(route)) as http:
+        with pytest.raises(registry.RegistryError, match="ReadTimeout"):
+            await registry.fetch(http, WIKI, "0.2.6")
+
+
+def test_install_right_after_a_try_does_not_launch_the_server_twice(
+    client: TestClient, services: Services, registry_api: list[str], isolated: list[Any]
+) -> None:
+    body = {"name": WIKI, "version": "0.2.6"}
+    assert client.post("/v1/mcp/probe", json=body).json()["ok"] is True
+    assert len(isolated) == 1
+    installed = client.post("/v1/mcp/servers", json={**body, "double_confirm": True}).json()
+    assert installed["id"] == "wikipedia-mcp-server"
+    # Pas de second essai : un seul lancement de plus, celui du serveur installé lui-même.
+    assert len(isolated) == 2
+    assert [t["name"] for t in installed["tools"]] == ["wikipedia_edit", "wikipedia_get_summary"]
+
+
+def test_other_settings_need_a_new_try_before_install(
+    client: TestClient, services: Services, registry_api: list[str], isolated: list[Any]
+) -> None:
+    body = {"name": WIKI, "version": "0.2.6"}
+    assert client.post("/v1/mcp/probe", json=body).json()["ok"] is True
+    changed = {**body, "variables": {"MCP_LOG_LEVEL": "debug"}, "double_confirm": True}
+    assert client.post("/v1/mcp/servers", json=changed).status_code == 201
+    assert len(isolated) == 3  # essai, nouvel essai (autres réglages), serveur installé
+    assert isolated[1][2] == {"MCP_LOG_LEVEL": "debug"}
+
+
+def test_a_try_launched_another_way_is_not_reused(
+    client: TestClient,
+    services: Services,
+    registry_api: list[str],
+    isolated: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = {"name": WIKI, "version": "0.2.6"}
+    assert client.post("/v1/mcp/probe", json=body).json()["ok"] is True  # dans Docker
+
+    async def without_docker() -> Runtimes:  # Docker arrêté avant « Installer »
+        return Runtimes(bwrap="/usr/bin/bwrap", npx="/usr/bin/npx")
+
+    monkeypatch.setattr(services.mcp, "_runtimes", without_docker)
+    installed = client.post("/v1/mcp/servers", json={**body, "double_confirm": True})
+    assert installed.status_code == 201
+    assert len(isolated) == 3  # essai dans Docker, nouvel essai avec bubblewrap, serveur installé
+
+
 def test_keys_go_to_the_keyring_and_never_come_back(
     client: TestClient,
     services: Services,

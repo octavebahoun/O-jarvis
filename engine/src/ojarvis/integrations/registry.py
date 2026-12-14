@@ -26,6 +26,10 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0/servers"
+#: Le registre répond parfois lentement : un délai large, et un nouvel essai si la
+#: connexion ou la lecture expire (une recherche ne doit pas marcher une fois sur deux).
+REGISTRY_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+REGISTRY_ATTEMPTS = 2
 NODE_IMAGE = "node:24.21.0-alpine3.24"
 UV_IMAGE = "ghcr.io/astral-sh/uv:0.11.22-python3.12-trixie-slim"
 
@@ -246,6 +250,19 @@ def parse_entry(item: Any) -> RegistryEntry | None:
     )
 
 
+async def _get(
+    http: httpx.AsyncClient, url: str, params: Mapping[str, str | int] | None = None
+) -> httpx.Response:
+    """GET vers le registre, avec un nouvel essai si le réseau ou le registre a expiré."""
+    for attempt in range(1, REGISTRY_ATTEMPTS + 1):
+        try:
+            return await http.get(url, params=params, timeout=REGISTRY_TIMEOUT)
+        except httpx.TransportError:
+            if attempt == REGISTRY_ATTEMPTS:
+                raise
+    raise AssertionError("inatteignable")  # pragma: no cover
+
+
 async def search(http: httpx.AsyncClient, query: str, *, limit: int = 20) -> list[RegistryEntry]:
     """Dernières versions des serveurs dont le nom contient `query`."""
     params: dict[str, str | int] = {
@@ -254,7 +271,7 @@ async def search(http: httpx.AsyncClient, query: str, *, limit: int = 20) -> lis
         "version": "latest",
     }
     try:
-        response = await http.get(REGISTRY_URL, params=params, timeout=20.0)
+        response = await _get(http, REGISTRY_URL, params)
         response.raise_for_status()
         payload = response.json()
     except (httpx.HTTPError, ValueError) as exc:
@@ -268,7 +285,7 @@ async def fetch(http: httpx.AsyncClient, name: str, version: str) -> RegistryEnt
     """Une version précise d'un serveur."""
     url = f"{REGISTRY_URL}/{quote(name, safe='')}/versions/{quote(version, safe='')}"
     try:
-        response = await http.get(url, timeout=20.0)
+        response = await _get(http, url)
         if response.status_code == 404:
             raise RegistryError(f"« {name} » v{version} est introuvable dans le registre")
         response.raise_for_status()
