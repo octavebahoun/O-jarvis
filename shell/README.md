@@ -147,7 +147,7 @@ Real transcripts of the first terminal rows, recorded on November 2: [`docs/evid
 | **MMS TTS**, French and English (`facebook/mms-tts-fra`, `facebook/mms-tts-eng`, open weights) | On your PC (ONNX Runtime, CPU) | Jarvis's voice: each sentence is spoken by the voice of its language |
 | **SAM 3.1** | Meta Model API | Frames the buttons and icons of a desktop app on a screenshot; in Chrome, the fallback for an element the page does not name |
 
-The "All Meta" profile ([`llm/meta_profile.py`](src/ojarvis_shell/llm/meta_profile.py)) lists only these routes; O-jarvis's router then refuses any other provider, and if no Meta model can answer, Jarvis says so.
+The "All Meta" profile (`META_POLICY` in [O-jarvis's `llm/policy.py`](../engine/src/ojarvis/llm/policy.py)) lists only these routes; O-jarvis's router then refuses any other provider, and if no Meta model can answer, Jarvis says so.
 
 Plain code and OS features, no AI model: the command classifier, secret masking, GNOME's ScreenCast and RemoteDesktop portals, GStreamer for the live share, espeak-ng as the voice of last resort.
 

@@ -15,7 +15,6 @@ from ojarvis.llm.providers.fake import FakeProvider, FakeReply
 from ojarvis.llm.router import ModelRouter
 from ojarvis.llm.types import LLMRequest
 
-import ojarvis_shell.llm.meta_profile  # noqa: F401 - « Tout Meta »
 from ojarvis_shell.desktop.pointer import (
     ESCAPE,
     GLIDE_STEPS,

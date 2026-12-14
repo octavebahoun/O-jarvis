@@ -26,6 +26,7 @@ Format inspiré de « Keep a Changelog ». Le détail de chaque évolution est d
 - Le contexte retrouve aussi tes anciennes conversations par une phrase des longues réponses, comme la recherche de l'Historique, et prend son seuil (0,74 au lieu de 0,71). Un échange trouvé par une phrase n'envoie au modèle que ta demande et ce passage, avec la phrase d'avant et celle d'après, au lieu des 600 premiers caractères de l'échange, où le détail manquait souvent. Au banc d'essai (`engine/tools/context_bench.py`, sur le corpus inventé de l'Historique) : la bonne conversation arrive 41 fois sur 43 au lieu de 37, le détail demandé 11 fois sur 12 au lieu de 7, avec 21 % de texte en moins.
 
 ### Corrigé
+- Le profil « Tout Meta » est dans le moteur. Rangé dans le paquet du Shell, il manquait quand ce paquet n'était pas installé (moteur de développement après un `uv sync`) : Jarvis passait alors en silence aux modèles d'autres éditeurs (DeepSeek, Claude, GPT…).
 - Le détail « N souvenirs utilisés » sous une réponse, et la proposition d'un modèle plus fort, ne disparaissent plus à la fin de la réponse, quand la conversation se recharge.
 - Une question que Jarvis a posée (« Tu as quitté Orange ? », « tout effacer ? ») survit à un redémarrage du moteur : elle est gardée avec la conversation.
 - Jarvis ne répond plus « je ne garde pas ton numéro de passeport » quand il le range à part : avant d'écrire, il sait ce que la mémoire fera du message (un secret n'est jamais gardé, une info personnelle est rangée à part).

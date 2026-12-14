@@ -1,16 +1,16 @@
-"""Le profil « Tout Meta » : seulement des modèles de Meta, secours compris."""
+"""Le profil « Tout Meta » : seulement des modèles de Meta, secours compris. Il est dans le
+moteur : ces tests tournent sans le paquet du Shell."""
 
 from __future__ import annotations
 
 import pytest
+
 from ojarvis.llm.errors import NoMetaModelError, ProviderUnavailableError
 from ojarvis.llm.policy import Route
 from ojarvis.llm.providers.fake import FakeProvider, FakeReply
 from ojarvis.llm.router import Constraints
 from ojarvis.llm.types import LLMRequest, Message, RouteInfo
 from ojarvis.testing.llm import make_router
-
-import ojarvis_shell.llm.meta_profile  # noqa: F401 - le profil « Tout Meta » s'inscrit
 
 
 def test_meta_profile_only_ever_routes_to_meta_models() -> None:
