@@ -113,7 +113,8 @@ pub fn run() {
             engine_restart,
             ui_log,
             app_quit,
-            shortcut::shortcut_status
+            shortcut::shortcut_status,
+            shortcut::shortcut_install_launcher
         ])
         .setup(move |app| {
             build_tray(app.handle())?;

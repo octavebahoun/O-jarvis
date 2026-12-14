@@ -1,6 +1,7 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 
-import { useShortcutStore } from "../../lib/desktop";
+import { Button } from "../../components/Button";
+import { installShortcutLauncher, useShortcutStore } from "../../lib/desktop";
 import { describeError } from "../../lib/engine/client";
 import {
   useCartesiaVoices,
@@ -88,6 +89,40 @@ function VoiceState() {
 
 function ShortcutLine() {
   const status = useShortcutStore((s) => s.status);
+  const [installing, setInstalling] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  if (status.state === "lanceur_absent")
+    return (
+      <div className={styles.radioHint}>
+        <p>
+          Raccourci global : l&apos;AppImage n&apos;a pas encore de lanceur dans le menu des
+          applications, et Ubuntu en a besoin pour Ctrl+Alt+J. Avec ton accord, Jarvis
+          l&apos;installe dans ~/.local/share/applications puis réessaie.
+        </p>
+        <Button
+          size="sm"
+          busy={installing}
+          onClick={() => {
+            setInstalling(true);
+            setFailure(null);
+            installShortcutLauncher()
+              .catch((error: unknown) => {
+                setFailure(String(error));
+              })
+              .finally(() => {
+                setInstalling(false);
+              });
+          }}
+        >
+          Installer le lanceur
+        </Button>
+        {failure && (
+          <p className={styles.ko} role="alert">
+            {failure}
+          </p>
+        )}
+      </div>
+    );
   const text =
     status.state === "pret"
       ? `Raccourci global : ${status.trigger ?? "à choisir dans les réglages d'Ubuntu"}.`

@@ -13,7 +13,7 @@ import { runtime } from "./engine/connection";
 import { uiLog } from "./log";
 
 export interface ShortcutStatus {
-  state: "inconnu" | "demande" | "pret" | "indisponible";
+  state: "inconnu" | "demande" | "pret" | "indisponible" | "lanceur_absent";
   trigger: string | null;
   error: string | null;
 }
@@ -46,6 +46,17 @@ export async function watchShortcut(onTalk: () => void): Promise<UnlistenFn> {
   return () => {
     for (const stop of stops) stop();
   };
+}
+
+/**
+ * AppImage sans lanceur (#25) : avec ton accord, la coque l'installe dans
+ * ~/.local/share/applications puis réessaie d'enregistrer le raccourci. L'état suivant
+ * (« demande », puis « pret » ou « indisponible ») arrive par ses événements, dans
+ * l'ordre : il n'est jamais forcé ici, où il pourrait en écraser un plus récent.
+ */
+export async function installShortcutLauncher(): Promise<void> {
+  if (runtime !== "tauri") return;
+  await invoke("shortcut_install_launcher");
 }
 
 let permission: boolean | null = null;
