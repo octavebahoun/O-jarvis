@@ -1,10 +1,15 @@
-"""Transcription locale en français : faster-whisper, modèle `base`, int8 sur le CPU.
+"""Transcription locale en français : faster-whisper, modèle `small`, int8 sur le CPU. C'est la
+transcription par défaut : sans clé, sans limite de requêtes, même hors ligne.
+
+Choisi avec Octave le 14/12/2026, mesuré sur 6 phrases (64 mots) : `small` répond en 1,15 s
+(médiane) avec 11 mots faux, `base` en 0,45 s mais avec 19 mots faux. Une commande mal
+comprise coûte un tour entier : la justesse passe avant les 0,7 s gagnées.
 
 Whisper encode toujours une fenêtre de 30 s, même pour une phrase de 2 s. Ici, la fenêtre
-est réduite à 10 s quand la phrase est courte : l'encodeur va environ 4 fois plus vite
-(0,45 s au lieu de 1,7 s sur cette machine) pour une transcription quasi identique.
-Si ce chemin rapide échoue, on revient à la méthode standard de faster-whisper. La
-transcription en ligne (Cartesia, Groq, Muse Voice Transcribe) est dans `stt_online.py`.
+est réduite à 10 s quand la phrase est courte : l'encodeur va environ 4 fois plus vite pour
+une transcription quasi identique. Si ce chemin rapide échoue, on revient à la méthode
+standard de faster-whisper. La transcription en ligne (Groq, Cartesia) est dans
+`stt_online.py`.
 """
 
 from __future__ import annotations
@@ -25,18 +30,20 @@ from ojarvis.voice.audio import RATE, Pcm
 
 log = get_logger(__name__)
 
-WHISPER_REVISION = "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
-WHISPER_BASE = f"https://huggingface.co/Systran/faster-whisper-base/resolve/{WHISPER_REVISION}"
+#: Dossier du modèle, sous le dossier des modèles locaux.
+WHISPER_FOLDER = "faster-whisper-small"
+WHISPER_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
+WHISPER_BASE = f"https://huggingface.co/Systran/{WHISPER_FOLDER}/resolve/{WHISPER_REVISION}"
 WHISPER_FILES: dict[str, PinnedFile] = {
     "config.json": PinnedFile(
         f"{WHISPER_BASE}/config.json",
-        "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a",
-        2_309,
+        "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+        2_370,
     ),
     "model.bin": PinnedFile(
         f"{WHISPER_BASE}/model.bin",
-        "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9",
-        145_217_532,
+        "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+        483_546_902,
     ),
     "tokenizer.json": PinnedFile(
         f"{WHISPER_BASE}/tokenizer.json",
@@ -211,6 +218,3 @@ def wav_bytes(audio: Pcm) -> bytes:
         handle.setframerate(RATE)
         handle.writeframes(audio.astype(np.int16).tobytes())
     return buffer.getvalue()
-
-
-# ------------------------------------------------------------- Meta (Muse Voice Transcribe)

@@ -29,7 +29,6 @@ log = get_logger(__name__)
 STT_MODELS = {
     "cartesia": "cartesia-ink-2",
     "groq": "groq-whisper-large-v3",
-    "meta": "muse-voice-transcribe-1.0",
 }
 
 
@@ -240,7 +239,7 @@ class Turns(VoiceParts):
                 duration_ms=stt_ms,
                 audio_s=transcript.audio_s,
                 anticipee=speculative,
-                modele=STT_MODELS.get(stt_engine, "whisper-base"),
+                modele=STT_MODELS.get(stt_engine, "whisper-small"),
             )
             producer = asyncio.create_task(
                 self._produce(text, queue, reply, done, learn=transcript.reliable)

@@ -9,6 +9,7 @@ dependencies = [
     "alembic>=1.20.0",
     "anthropic>=1.14.0",
     "beautifulsoup4>=4.13",
+    "edge-tts>=7.4.2",
     "fastapi>=0.143.1",
     "faster-whisper>=1.2.1",
     "httpx>=0.28.1",
@@ -21,7 +22,6 @@ dependencies = [
     "openai>=3.31.0",
     "openwakeword>=0.6.0",
     "pillow>=11",
-    "piper-tts>=1.8.0",
     "playwright>=1.64.0,<1.65",
     "pydantic-settings>=2.16.0",
     "sounddevice>=0.5.6",
@@ -97,7 +97,7 @@ packages = ["ojarvis"]
 [[tool.mypy.overrides]]
 module = [
     "keyring.*", "secretstorage.*", "jeepney.*", "sqlite_vec.*", "onnxruntime.*",
-    "scipy.*", "sounddevice", "faster_whisper.*", "ctranslate2", "openwakeword.*", "piper.*",
+    "scipy.*", "sounddevice", "faster_whisper.*", "ctranslate2", "openwakeword.*",
 ]
 ignore_missing_imports = true
 

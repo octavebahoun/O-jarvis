@@ -1,4 +1,5 @@
-"""Synthèse vocale : protocole Cartesia (WebSocket simulée) et repli sur Piper."""
+"""Synthèse vocale : protocole Cartesia (WebSocket simulée) et chaîne de secours (le moteur
+choisi, puis Edge, puis espeak-ng)."""
 
 from __future__ import annotations
 
@@ -51,39 +52,77 @@ class ScriptedSynth:
             yield AudioChunk(f"{self.name}:{sentence}".encode(), 24_000)
 
 
-async def test_primary_failing_before_any_sound_hands_everything_to_piper() -> None:
-    primary = ScriptedSynth("cartesia", fail_at=0)
-    secondary = ScriptedSynth("piper")
-    fallbacks: list[str] = []
-    tts = FallbackTTS(primary, secondary, on_fallback=fallbacks.append)
+def chain(
+    cartesia: ScriptedSynth | None = None,
+    edge: ScriptedSynth | None = None,
+    espeak: ScriptedSynth | None = None,
+    *,
+    first: str = "cartesia",
+    fallbacks: list[tuple[str, str]] | None = None,
+) -> FallbackTTS:
+    def note(reason: str, engine: str) -> None:
+        if fallbacks is not None:
+            fallbacks.append((reason, engine))
+
+    return FallbackTTS(
+        cartesia or ScriptedSynth("cartesia"),
+        edge or ScriptedSynth("edge"),
+        espeak or ScriptedSynth("espeak"),
+        on_fallback=note,
+        first=lambda: first,
+    )
+
+
+async def test_the_chosen_engine_failing_before_any_sound_hands_everything_to_the_next() -> None:
+    cartesia = ScriptedSynth("cartesia", fail_at=0)
+    fallbacks: list[tuple[str, str]] = []
+    tts = chain(cartesia, fallbacks=fallbacks)
     out = await collect(tts.stream(sentences("Un.", "Deux.")))
-    assert out == [b"piper:Un.", b"piper:Deux."]
-    assert fallbacks == ["panne"]
-    assert tts.last_engine == "piper"
+    assert out == [b"edge:Un.", b"edge:Deux."]
+    assert fallbacks == [("panne", "edge")]
+    assert tts.last_engine == "edge"
     # Pendant la mise à l'écart, Cartesia n'est même plus essayé.
     await collect(tts.stream(sentences("Trois.")))
-    assert primary.received == ["Un."]
+    assert cartesia.received == ["Un."]
 
 
-async def test_primary_failing_mid_answer_resumes_on_the_current_sentence() -> None:
-    primary = ScriptedSynth("cartesia", fail_at=1, spoken_before_failure=True)
-    secondary = ScriptedSynth("piper")
-    tts = FallbackTTS(primary, secondary)
+async def test_an_engine_failing_mid_answer_resumes_on_the_current_sentence() -> None:
+    cartesia = ScriptedSynth("cartesia", fail_at=1, spoken_before_failure=True)
+    tts = chain(cartesia)
     out = await collect(tts.stream(sentences("Un.", "Deux.", "Trois.")))
-    assert out == [b"cartesia:Un.", b"piper:Deux.", b"piper:Trois."]
+    assert out == [b"cartesia:Un.", b"edge:Deux.", b"edge:Trois."]
 
 
-async def test_piper_can_be_preferred() -> None:
-    primary = ScriptedSynth("cartesia")
-    tts = FallbackTTS(primary, ScriptedSynth("piper"), prefer_secondary=lambda: True)
-    assert await collect(tts.stream(sentences("Un."))) == [b"piper:Un."]
-    assert primary.received == []
+async def test_without_internet_the_system_voice_takes_over_from_edge() -> None:
+    edge = ScriptedSynth("edge", fail_at=1, spoken_before_failure=True)
+    fallbacks: list[tuple[str, str]] = []
+    tts = chain(ScriptedSynth("cartesia", fail_at=0), edge, fallbacks=fallbacks)
+    out = await collect(tts.stream(sentences("Un.", "Deux.", "Trois.")))
+    assert out == [b"edge:Un.", b"espeak:Deux.", b"espeak:Trois."]
+    assert [engine for _reason, engine in fallbacks] == ["edge", "espeak"]
+    assert tts.last_engine == "espeak"
+
+
+async def test_with_edge_chosen_cartesia_is_never_tried() -> None:
+    cartesia = ScriptedSynth("cartesia")
+    tts = chain(cartesia, first="edge")
+    assert await collect(tts.stream(sentences("Un."))) == [b"edge:Un."]
+    assert cartesia.received == []
 
 
 async def test_without_key_cartesia_is_skipped() -> None:
-    primary = ScriptedSynth("cartesia", available=False)
-    tts = FallbackTTS(primary, ScriptedSynth("piper"))
-    assert await collect(tts.stream(sentences("Un."))) == [b"piper:Un."]
+    tts = chain(ScriptedSynth("cartesia", available=False))
+    assert await collect(tts.stream(sentences("Un."))) == [b"edge:Un."]
+
+
+async def test_alone_a_resting_voice_still_speaks_and_its_failure_is_raised() -> None:
+    edge = ScriptedSynth("edge", fail_at=0)
+    tts = chain(edge=edge, espeak=ScriptedSynth("espeak", available=False), first="edge")
+    with pytest.raises(TTSError, match="panne"):
+        await collect(tts.stream(sentences("Un.")))
+    # Mise à l'écart, mais seule disponible : elle parle quand même.
+    assert await collect(tts.stream(sentences("Deux."))) == [b"edge:Deux."]
+    assert tts.available
 
 
 # ---------------------------------------------------------------- Cartesia

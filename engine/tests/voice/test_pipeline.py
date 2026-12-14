@@ -15,7 +15,7 @@ from ojarvis.voice.audio import FileSource, MemorySink, Pcm, VirtualClock
 from ojarvis.voice.pipeline import VoicePipeline
 from ojarvis.voice.states import SPOKEN_LLM_ERROR, SPOKEN_STT_ERROR, VoiceConfig, VoiceState
 from ojarvis.voice.stt import SttError, Transcript
-from ojarvis.voice.vad import EndpointConfig, EnergyVad, SpeechDetector
+from ojarvis.voice.vad import EndpointConfig, SpeechDetector
 from tests.voice.fakes import (
     FakeChat,
     FakeCloudSTT,
@@ -71,7 +71,6 @@ async def rig(
     streaming: FakeStreamingSTT | None = None,
     cloud: FakeCloudSTT | None = None,
     vad: SpeechDetector | None = None,
-    wake_word: bool = True,
     **changes: Any,
 ) -> AsyncIterator[Rig]:
     clock = VirtualClock()
@@ -96,7 +95,7 @@ async def rig(
     parts.pipeline = VoicePipeline(
         source=source,
         sink=sink,
-        wake=parts.wake if wake_word else None,
+        wake=parts.wake,
         vad=vad or FakeVad(),
         stt=parts.stt,
         tts=parts.tts,
@@ -468,43 +467,20 @@ async def test_one_dictation_at_a_time() -> None:
         assert first.result() == "Une seule phrase."
 
 
-# ---------------------------------------------------------------- profil « Tout Meta »
+# ---------------------------------------------------------------- transcription en panne
 
 
-class MuseVoiceDown(FakeSTT):
-    """Muse Voice Transcribe injoignable : le seul moteur du profil « Tout Meta »."""
-
-    name = "meta"
+class WhisperDown(FakeSTT):
+    """Whisper sur le PC en panne (modèle abîmé) : il n'y a pas d'autre moteur derrière lui."""
 
     async def transcribe(self, audio: Pcm) -> Transcript:
         self.calls.append(len(audio) / 16_000)
-        raise SttError("Meta injoignable : ConnectError")
-
-
-async def test_without_a_wake_word_speech_alone_opens_nothing() -> None:
-    audio = build_audio(("silence", 0.5), ("wake", 0.8), ("speech", 1.0), ("silence", 0.5))
-    async with rig(audio, vad=EnergyVad(), wake_word=False) as r:
-        await wait_until(lambda: r.pipeline.frames_seen >= len(audio) // 1280)
-        assert r.stt.calls == []  # rien n'a quitté la machine
-        assert r.chat.calls == []
-        assert r.pipeline.state == VoiceState.IDLE
-
-
-async def test_the_shortcut_then_a_sentence_heard_by_its_volume_gets_an_answer() -> None:
-    audio = build_audio(("silence", 1.0), ("speech", 1.0), ("silence", 1.0))
-    stt = FakeSTT(["Quelle heure est-il ?"])
-    async with rig(audio, stt=stt, vad=EnergyVad(), wake_word=False) as r:
-        r.pipeline.listen_now()
-        await wait_until(lambda: r.pipeline.last_report is not None)
-        report = r.pipeline.last_report
-        assert report is not None
-        assert report.text == "Quelle heure est-il ?"
-        assert stt.calls[-1] == pytest.approx(1.0, abs=0.6)  # la phrase, pas le silence
+        raise SttError("modèle illisible")
 
 
 async def test_a_failed_transcription_is_said_out_loud_without_another_engine() -> None:
     audio = build_audio(("silence", 0.5), ("speech", 1.0), ("silence", 1.0))
-    async with rig(audio, stt=MuseVoiceDown(), wake_word=False) as r:
+    async with rig(audio, stt=WhisperDown()) as r:
         r.pipeline.listen_now()
         await wait_until(lambda: " ".join(r.tts.sentences) == SPOKEN_STT_ERROR)
         await wait_until(lambda: r.pipeline.state == VoiceState.IDLE)

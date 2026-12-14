@@ -2,9 +2,9 @@
 
     uv run python tools/voice_bench.py --only cartesia --variant en+fr
 
-Chaque fichier passe par le vrai chemin : mot de réveil (openWakeWord), VAD, Whisper base,
-modèle de langage (DeepSeek), synthèse (Cartesia, ou Piper en repli), sortie simulée en
-temps réel. Le moteur tourne dans un dossier temporaire ; les clés viennent de `.env`
+Chaque fichier passe par le vrai chemin : mot de réveil (openWakeWord), VAD, Whisper small,
+modèle de langage (DeepSeek), synthèse (Edge TTS ou Cartesia, espeak-ng en repli), sortie
+simulée en temps réel. Le moteur tourne dans un dossier temporaire ; les clés viennent de `.env`
 et ne sont jamais affichées.
 
 La latence « vraie » va de la fin réelle de la phrase dans le fichier (connue par le
@@ -32,9 +32,11 @@ from ojarvis.services import Services
 from ojarvis.voice.audio import FileSource, MemorySink, read_wav
 from ojarvis.voice.pipeline import VoicePipeline
 from ojarvis.voice.states import VoiceConfig
-from ojarvis.voice.stt import WhisperTranscriber
+from ojarvis.voice.stt import WHISPER_FOLDER, WhisperTranscriber
 from ojarvis.voice.stt_online import CartesiaSTT, GroqTranscriber
-from ojarvis.voice.tts import CartesiaTTS, FallbackTTS, PiperTTS
+from ojarvis.voice.tts import CartesiaTTS, FallbackTTS
+from ojarvis.voice.tts_edge import EdgeTTS
+from ojarvis.voice.tts_espeak import EspeakTTS
 from ojarvis.voice.turn import TurnReport
 from ojarvis.voice.vad import SileroVad
 from ojarvis.voice.wake import OpenWakeWord
@@ -154,9 +156,9 @@ async def main() -> None:
     parser.add_argument("--only", default="", help="moteurs de synthèse du corpus, ex. cartesia")
     parser.add_argument("--variant", default="", help="variante, ex. en+fr")
     parser.add_argument("--repeat", type=int, default=1)
-    parser.add_argument("--tts", default="auto", choices=["auto", "piper"])
+    parser.add_argument("--tts", default="edge", choices=["edge", "cartesia"])
     parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument("--stt", default="groq", choices=["groq", "cartesia", "local"])
+    parser.add_argument("--stt", default="local", choices=["local", "groq", "cartesia"])
     parser.add_argument("--degrade", action="store_true", help="micro faible et bruité")
     parser.add_argument("--events", action="store_true", help="affiche les événements voice.*")
     args = parser.parse_args()
@@ -181,12 +183,10 @@ async def main() -> None:
     )
     services = await Services.start(config, secret_backend=MemoryBackend(), discover=False)
     await services._warm_up()
-    stt = WhisperTranscriber(MODELS / "faster-whisper-base")
+    stt = WhisperTranscriber(MODELS / WHISPER_FOLDER)
     await asyncio.to_thread(stt.load)
-    piper = PiperTTS(MODELS / "piper")
     cartesia = CartesiaTTS(lambda: services.secrets.get("CARTESIA_API_KEY"))
-    tts = FallbackTTS(cartesia, piper, prefer_secondary=lambda: args.tts == "piper")
-    await piper.warm_up()
+    tts = FallbackTTS(cartesia, EdgeTTS(), EspeakTTS(), first=lambda: args.tts)
     await tts.warm_up()
     parts = {
         "wake": OpenWakeWord(MODELS / "openwakeword"),

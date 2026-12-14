@@ -45,7 +45,7 @@ class VoicePipeline(Listening, Turns):
         *,
         source: AudioSource,
         sink: AudioSink,
-        wake: WakeDetector | None,
+        wake: WakeDetector,
         vad: SpeechDetector,
         stt: Transcriber,
         tts: Synthesizer,
@@ -65,7 +65,6 @@ class VoicePipeline(Listening, Turns):
         self.cloud_stt = cloud_stt
         self._source = source
         self._sink = sink
-        #: Sans détecteur (profil « Tout Meta ») : on parle après le raccourci ou le bouton micro.
         self._wake = wake
         self._vad = vad
         self._stt = stt
@@ -244,8 +243,7 @@ class VoicePipeline(Listening, Turns):
         self._spawn(self._bus.publish("voice.interrupted", {"by": by}))
 
     def _go_idle(self) -> None:
-        if self._wake is not None:
-            self._wake.reset()
+        self._wake.reset()
         self._candidate = None
         self._set_state(VoiceState.IDLE)
 

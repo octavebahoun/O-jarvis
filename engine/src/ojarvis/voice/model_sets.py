@@ -1,30 +1,19 @@
-"""Les modèles vocaux à télécharger, selon le profil : mot de réveil, Whisper et Piper en
-« Automatique » ; seulement la voix de Meta (MMS) en « Tout Meta ». Et les seuils du mot de
-réveil selon la sensibilité choisie.
+"""Les modèles vocaux à télécharger (mot de réveil et Whisper), les mêmes quel que soit le
+profil de modèles, et les seuils du mot de réveil selon la sensibilité choisie.
 """
 
 from __future__ import annotations
 
 from ojarvis.core.downloads import PinnedFile
-from ojarvis.voice.stt import WHISPER_FILES
-from ojarvis.voice.tts import PIPER_FILES
+from ojarvis.voice.stt import WHISPER_FILES, WHISPER_FOLDER
 from ojarvis.voice.wake import WAKE_FILES
 
 ModelSets = dict[str, tuple[str, dict[str, PinnedFile]]]
 
 MODEL_SETS: ModelSets = {
     "reveil": ("openwakeword", WAKE_FILES),
-    "transcription": ("faster-whisper-base", WHISPER_FILES),
-    "voix_locale": ("piper", PIPER_FILES),
+    "transcription": (WHISPER_FOLDER, WHISPER_FILES),
 }
-
-#: « Tout Meta » : seules les voix de Meta (française et anglaise) se téléchargent ; elles
-#: viennent d'O-jarvis Shell, qui les inscrit ici.
-META_MODEL_SETS: ModelSets = {}
-
-
-def model_sets(profile: str) -> ModelSets:
-    return META_MODEL_SETS if profile == "meta" else MODEL_SETS
 
 
 #: Seuils du mot de réveil selon la sensibilité choisie dans Réglages.

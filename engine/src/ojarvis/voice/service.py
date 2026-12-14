@@ -2,11 +2,11 @@
 
 Il est découplé du chat : sans micro, sans modèle ou sur une erreur, le reste du moteur
 continue ; l'état et la raison sont visibles dans l'interface. Les modèles locaux
-(mot de réveil, transcription, voix de secours) sont téléchargés une fois et vérifiés.
+(mot de réveil, transcription) sont téléchargés une fois et vérifiés.
 
-Profil « Tout Meta » : aucun modèle qui ne soit pas de Meta. L'écoute passe par Muse Voice
-Transcribe, la voix est MMS (Meta, lancée ici) puis espeak-ng (la voix du système), la parole
-est reconnue à son volume, et l'on parle après le raccourci, le bouton micro ou « /voix ».
+La voix est la même quel que soit le profil de modèles (décidé avec Octave le 14/12/2026) :
+« Hey Jarvis » et Whisper small sur le PC, Groq ou Cartesia en option pour transcrire ;
+Edge TTS pour parler (Cartesia au choix), et espeak-ng, la voix du système, en dernier secours.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from typing import Any
 import anyio.to_thread
 import httpx
 
-from ojarvis import extension
 from ojarvis.chat.service import ChatService
 from ojarvis.core.downloads import fetch_pinned, files_present
 from ojarvis.core.logs import get_logger
@@ -45,16 +44,18 @@ from ojarvis.voice.devices import (
     _portaudio_sees,
     _refresh_devices,
 )
-from ojarvis.voice.model_sets import SENSITIVITY, ModelSets, model_sets
+from ojarvis.voice.model_sets import MODEL_SETS, SENSITIVITY, ModelSets
 from ojarvis.voice.pipeline import VoicePipeline
 from ojarvis.voice.states import VoiceConfig, VoiceState
-from ojarvis.voice.stt import CloudTranscriber, WhisperTranscriber
+from ojarvis.voice.stt import WHISPER_FOLDER, CloudTranscriber, WhisperTranscriber
 from ojarvis.voice.stt_online import (
     CartesiaSTT,
     GroqTranscriber,
     StreamingTranscriber,
 )
-from ojarvis.voice.tts import CARTESIA_VERSION, CartesiaTTS, FallbackTTS, PiperTTS
+from ojarvis.voice.tts import CARTESIA_VERSION, CartesiaTTS, FallbackTTS
+from ojarvis.voice.tts_edge import EdgeTTS, french_voices
+from ojarvis.voice.tts_espeak import EspeakTTS
 from ojarvis.voice.turn import TurnReport
 from ojarvis.voice.vad import EndpointConfig, SileroVad
 from ojarvis.voice.wake import OpenWakeWord
@@ -121,12 +122,12 @@ class VoiceService:
         self._task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
         self._echo = echo or EchoCancel()
-        #: Composants chargés une fois par profil (modèles) ; fournis directement par les tests.
+        #: Composants chargés une fois (modèles) ; fournis directement par les tests.
         self._parts: dict[str, Any] = dict(parts or {})
-        self._parts_profile: str | None = None
         self._preloaded = parts is not None
         self._applied: dict[str, Any] = {}
         self._voices_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._edge_voices: tuple[float, list[dict[str, str]]] | None = None
         self._background: set[asyncio.Future[Any]] = set()
         self.retry_delays_s = RETRY_DELAYS_S
 
@@ -147,10 +148,10 @@ class VoiceService:
     async def _publish(self) -> None:
         await self._bus.publish("voice.status", self.snapshot(), persist=False)
 
-    def _model_status(self, profile: str) -> dict[str, str]:
+    def _model_status(self) -> dict[str, str]:
         return {
             key: "prêt" if files_present(self._models / folder, files) else "absent"
-            for key, (folder, files) in model_sets(profile).items()
+            for key, (folder, files) in MODEL_SETS.items()
         }
 
     # ------------------------------------------------------------------ démarrage
@@ -162,11 +163,8 @@ class VoiceService:
     async def _start_locked(self) -> None:
         prefs = self._preferences()
         self.status.enabled = prefs.voice_enabled
-        sets = model_sets(prefs.model_profile)
         self.status.models = (
-            dict.fromkeys(sets, "simulé")
-            if self._preloaded
-            else self._model_status(prefs.model_profile)
+            dict.fromkeys(MODEL_SETS, "simulé") if self._preloaded else self._model_status()
         )
         if not prefs.voice_enabled or not self._audio:
             self.status.state = VoiceState.OFF.value
@@ -178,8 +176,8 @@ class VoiceService:
         await self._publish()
         try:
             if not self._preloaded:
-                await self._ensure_models(sets)
-                await self._load_parts(prefs.model_profile)
+                await self._ensure_models(MODEL_SETS)
+                await self._load_parts()
             await self._launch(prefs)
         except Exception as exc:
             log.exception("voice_start_failed")
@@ -208,49 +206,27 @@ class VoiceService:
             self.status.models[key] = "prêt"
         await self._publish()
 
-    async def _load_parts(self, profile: str) -> None:
-        if self._parts and self._parts_profile == profile:
+    async def _load_parts(self) -> None:
+        if self._parts:
             return
-        tts = self._parts.get("tts")
-        if tts is not None:
-            await tts.close()
-        # Un seul jeu en mémoire : celui de l'autre profil est libéré.
-        self._parts = {}
-        self._parts = await (self._meta_parts() if profile == "meta" else self._auto_parts())
-        self._parts_profile = profile
-
-    async def _meta_parts(self) -> dict[str, Any]:
-        """« Tout Meta » : la voix et l'écoute de Meta, apportées par O-jarvis Shell ; sans lui,
-        les modèles du profil « Automatique »."""
-        module = extension.load()
-        if module is None:
-            return await self._auto_parts()
-        parts: dict[str, Any] = await module.meta_voice_parts(
-            self._models,
-            lambda: self._secrets.get("MODEL_API_KEY"),
-            self._http,
-            self._on_tts_fallback,
-        )
-        return parts
-
-    async def _auto_parts(self) -> dict[str, Any]:
         wake = await anyio.to_thread.run_sync(OpenWakeWord, self._models / "openwakeword")
         vad = await anyio.to_thread.run_sync(SileroVad)
-        stt = WhisperTranscriber(self._models / "faster-whisper-base")
+        stt = WhisperTranscriber(self._models / WHISPER_FOLDER)
         await anyio.to_thread.run_sync(stt.load)
-        piper = PiperTTS(self._models / "piper")
-        await piper.warm_up()
         cartesia = CartesiaTTS(
             lambda: self._secrets.get("CARTESIA_API_KEY"),
             voice=lambda: self._preferences().voice_name,
         )
+        # Le moteur choisi d'abord (Cartesia est sauté si Edge est choisi), puis Edge, puis la
+        # voix du système, qui parle même hors ligne.
         tts = FallbackTTS(
             cartesia,
-            piper,
+            EdgeTTS(voice=lambda: self._preferences().voice_edge),
+            EspeakTTS(),
             on_fallback=self._on_tts_fallback,
-            prefer_secondary=lambda: self._preferences().voice_engine == "piper",
+            first=lambda: self._preferences().voice_engine,
         )
-        return {
+        self._parts = {
             "wake": wake,
             "vad": vad,
             "stt": stt,
@@ -259,10 +235,8 @@ class VoiceService:
             "streaming_stt": CartesiaSTT(lambda: self._secrets.get("CARTESIA_API_KEY")),
         }
 
-    def _on_tts_fallback(self, reason: str) -> None:
+    def _on_tts_fallback(self, reason: str, engine: str) -> None:
         self.status.tts_fallback = reason
-        tts = self._parts.get("tts")
-        engine = getattr(getattr(tts, "secondary", None), "name", "piper")
         self._spawn(self._bus.publish("voice.tts_fallback", {"reason": reason, "engine": engine}))
 
     def _config(self, prefs: Preferences, *, echo_cancel: bool) -> VoiceConfig:
@@ -365,15 +339,14 @@ class VoiceService:
 
     def _streaming_for(self, prefs: Preferences) -> StreamingTranscriber | None:
         """Cartesia en flux : choisi, ou en relais de Groq si sa clé manque."""
-        if prefs.voice_stt == "local" or prefs.model_profile == "meta":
+        if prefs.voice_stt == "local":
             return None
         engine: StreamingTranscriber | None = self._parts.get("streaming_stt")
         return engine
 
     def _cloud_for(self, prefs: Preferences) -> CloudTranscriber | None:
-        """Par phrase : Groq (Whisper large-v3), Whisper local restant le dernier secours.
-        En « Tout Meta », Muse Voice Transcribe est la seule transcription : rien en plus."""
-        if prefs.voice_stt != "groq" or prefs.model_profile == "meta":
+        """Par phrase : Groq (Whisper large-v3), Whisper local restant le dernier secours."""
+        if prefs.voice_stt != "groq":
             return None
         engine: CloudTranscriber | None
         engine = self._parts.get("cloud_stt")
@@ -388,8 +361,9 @@ class VoiceService:
         wanted = pipeline is not None and (
             pipeline.streaming_stt is not None or pipeline.cloud_stt is not None
         )
-        self.status.stt_fallback = wanted and report.stt_engine != "cartesia"
-        if report.tts_engine in ("cartesia", "mms"):
+        # Whisper sur le PC a transcrit alors qu'un service en ligne était choisi.
+        self.status.stt_fallback = wanted and report.stt_engine == "whisper"
+        if report.tts_engine == self._preferences().voice_engine:
             self.status.tts_fallback = None
 
     # ------------------------------------------------------------------ arrêt et réglages
@@ -470,6 +444,14 @@ class VoiceService:
             return False
         await self._pipeline.interrupt(by="interface")
         return True
+
+    async def edge_voices(self) -> list[dict[str, str]]:
+        """Voix françaises d'Edge (mises en cache une journée)."""
+        if self._edge_voices and time.monotonic() - self._edge_voices[0] < 86_400:
+            return self._edge_voices[1]
+        voices = await french_voices()
+        self._edge_voices = (time.monotonic(), voices)
+        return voices
 
     async def voices(self) -> list[dict[str, Any]]:
         """Voix françaises de Cartesia (mises en cache dix minutes)."""
