@@ -5,6 +5,7 @@ import { installShortcutLauncher, useShortcutStore } from "../../lib/desktop";
 import { describeError } from "../../lib/engine/client";
 import {
   useCartesiaVoices,
+  useEdgeVoices,
   usePreferences,
   useUpdatePreferences,
   useVoiceDevices,
@@ -27,10 +28,7 @@ const STATE_LABEL: Record<VoiceStatus["state"], string> = {
 
 const MODEL_LABEL: Record<string, string> = {
   reveil: "Mot de réveil",
-  transcription: "Transcription",
-  voix_locale: "Voix locale",
-  voix_meta: "Voix de Meta (MMS)",
-  voix_meta_en: "Voix anglaise de Meta (MMS)",
+  transcription: "Transcription (Whisper)",
 };
 
 function statusTone(status: VoiceStatus): "ok" | "down" | "idle" {
@@ -44,12 +42,8 @@ function VoiceState() {
   const preferences = usePreferences();
   if (!status.data?.state) return null;
   const data = status.data;
-  // « Tout Meta » : pas de mot de réveil, on parle après le raccourci ou le bouton micro.
-  const meta = preferences.data?.model_profile === "meta";
-  const title =
-    meta && data.state === "idle"
-      ? "En veille : parle après le raccourci ou le bouton micro"
-      : STATE_LABEL[data.state];
+  const voice = preferences.data?.voice_engine === "cartesia" ? "Cartesia" : "Edge";
+  const transcription = preferences.data?.voice_stt === "cartesia" ? "Cartesia" : "Groq";
   const models = Object.entries(data.models)
     .map(([key, value]) => `${MODEL_LABEL[key] ?? key} : ${value}`)
     .join(" · ");
@@ -57,28 +51,22 @@ function VoiceState() {
     <div className={voiceStyles.voiceStatus} data-tone={statusTone(data)} role="status">
       <span className={voiceStyles.voiceDot} aria-hidden="true" />
       <div className={voiceStyles.voiceStatusText}>
-        <p className={voiceStyles.voiceStatusTitle}>{title}</p>
+        <p className={voiceStyles.voiceStatusTitle}>{STATE_LABEL[data.state]}</p>
         {data.error && <p className={styles.radioHint}>{data.error}</p>}
         {models && <p className={styles.radioHint}>{models}</p>}
         <p className={styles.radioHint}>
           {data.echo_cancel
             ? "Annulation d'écho active : tu peux couper Jarvis en parlant."
-            : meta
-              ? "Sans annulation d'écho : le raccourci coupe Jarvis."
-              : "Sans annulation d'écho : redis « Hey Jarvis » pour couper Jarvis."}
+            : "Sans annulation d'écho : redis « Hey Jarvis » pour couper Jarvis."}
           {data.last_latency_ms !== null &&
             ` Dernière réponse parlée en ${(data.last_latency_ms / 1000).toFixed(1).replace(".", ",")} s.`}
         </p>
         {data.tts_fallback && (
-          <p className={styles.radioHint}>
-            {meta
-              ? "Voix du système utilisée : MMS ne répondait pas."
-              : "Voix locale utilisée : Cartesia ne répondait pas."}
-          </p>
+          <p className={styles.radioHint}>Voix de secours utilisée : {voice} ne répondait pas.</p>
         )}
         {data.stt_fallback && (
           <p className={styles.radioHint}>
-            Transcription locale utilisée : Cartesia ne répondait pas.
+            Transcription sur ton PC utilisée : {transcription} ne répondait pas.
           </p>
         )}
         <ShortcutLine />
@@ -139,7 +127,7 @@ function DeviceSelect({
   label,
   options,
 }: {
-  name: "voice_input_device" | "voice_output_device" | "voice_name";
+  name: "voice_input_device" | "voice_output_device" | "voice_name" | "voice_edge";
   label: string;
   options: { value: string; label: string }[];
 }) {
@@ -161,11 +149,15 @@ function DeviceSelect({
         onChange={(event) => {
           const next = event.target.value;
           const change: Partial<Preferences> =
-            name === "voice_name" ? { voice_name: next } : { [name]: next || null };
+            name === "voice_name" || name === "voice_edge"
+              ? { [name]: next }
+              : { [name]: next || null };
           update.mutate(change);
         }}
       >
-        {name !== "voice_name" && <option value="">Par défaut du système</option>}
+        {name !== "voice_name" && name !== "voice_edge" && (
+          <option value="">Par défaut du système</option>
+        )}
         {!known && value && <option value={value}>{value}</option>}
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -177,95 +169,91 @@ function DeviceSelect({
   );
 }
 
+function voiceOptions(voices: { id: string; name: string; description: string }[]) {
+  return voices.map((v) => ({
+    value: v.id,
+    label: v.description ? `${v.name} — ${v.description}` : v.name,
+  }));
+}
+
 export function VoiceSection() {
   const preferences = usePreferences();
   const enabled = preferences.data?.voice_enabled ?? false;
-  const meta = preferences.data?.model_profile === "meta";
+  const cartesia = preferences.data?.voice_engine === "cartesia";
   const devices = useVoiceDevices(enabled);
-  const voices = useCartesiaVoices(enabled && !meta && preferences.data?.voice_engine !== "piper");
+  const cartesiaVoices = useCartesiaVoices(enabled && cartesia);
+  const edgeVoices = useEdgeVoices(enabled && !cartesia);
+  const voices = cartesia ? cartesiaVoices : edgeVoices;
   return (
     <>
       <VoiceState />
       <PreferenceSwitch
         name="voice_enabled"
         label="Parler à Jarvis"
-        hint={
-          meta
-            ? "Le micro s'ouvre au raccourci ou au bouton micro : aucun son ne sort avant."
-            : "« Hey Jarvis » est reconnu sur ta machine : aucun son n'en sort avant."
-        }
+        hint="« Hey Jarvis » est reconnu sur ta machine : aucun son n'en sort avant."
       />
-      {enabled && meta && (
-        <p className={styles.radioHint}>
-          « Tout Meta » : tu parles après le raccourci, le bouton micro ou « /voix » dans le
-          terminal. Muse Voice Transcribe écoute, MMS (Meta) répond, et espeak-ng, la voix du
-          système, prend le relais si MMS ne répond pas. Le mot de réveil, Groq, Cartesia et Whisper
-          reviennent en profil « Automatique » (Réglages › Modèles).
-        </p>
-      )}
       {enabled && (
         <>
-          {!meta && (
-            <>
-              <Choice
-                name="wake_sensitivity"
-                label="Sensibilité du mot de réveil"
-                options={[
-                  { value: "basse", label: "Basse", hint: "Moins de faux réveils." },
-                  {
-                    value: "normale",
-                    label: "Normale",
-                    hint: "Un doute est vérifié par transcription locale.",
-                  },
-                  { value: "haute", label: "Haute", hint: "Pour une voix lointaine ou un accent." },
-                ]}
-              />
-              <Choice
-                name="voice_stt"
-                label="Transcription"
-                options={[
-                  {
-                    value: "groq",
-                    label: "Groq (en ligne)",
-                    hint: "Whisper large-v3, français imposé. Ta phrase part en ligne, jamais avant « Hey Jarvis ».",
-                  },
-                  {
-                    value: "cartesia",
-                    label: "Cartesia (en ligne)",
-                    hint: "En direct, mais il devine la langue seul et peut entendre de l'anglais.",
-                  },
-                  {
-                    value: "local",
-                    label: "Locale (Whisper)",
-                    hint: "Tout reste sur la machine, mais elle comprend beaucoup moins bien.",
-                  },
-                ]}
-              />
-              <Choice
-                name="voice_engine"
-                label="Voix de Jarvis"
-                options={[
-                  {
-                    value: "auto",
-                    label: "Cartesia",
-                    hint: "Naturelle ; la voix locale prend le relais hors ligne.",
-                  },
-                  { value: "piper", label: "Locale (Piper)", hint: "Tout reste sur la machine." },
-                ]}
-              />
-              {preferences.data?.voice_engine !== "piper" &&
-                voices.data &&
-                voices.data.length > 0 && (
-                  <DeviceSelect
-                    name="voice_name"
-                    label="Timbre"
-                    options={voices.data.map((v) => ({
-                      value: v.id,
-                      label: v.description ? `${v.name} — ${v.description}` : v.name,
-                    }))}
-                  />
-                )}
-            </>
+          <Choice
+            name="wake_sensitivity"
+            label="Sensibilité du mot de réveil"
+            options={[
+              { value: "basse", label: "Basse", hint: "Moins de faux réveils." },
+              {
+                value: "normale",
+                label: "Normale",
+                hint: "Un doute est vérifié par transcription locale.",
+              },
+              { value: "haute", label: "Haute", hint: "Pour une voix lointaine ou un accent." },
+            ]}
+          />
+          <Choice
+            name="voice_stt"
+            label="Transcription"
+            options={[
+              {
+                value: "local",
+                label: "Sur ton PC (Whisper)",
+                hint: "Gratuite, sans clé ni limite, même hors ligne. Environ une seconde par phrase.",
+              },
+              {
+                value: "groq",
+                label: "Groq (en ligne)",
+                hint: "Whisper large-v3, plus rapide et plus juste, avec ta clé Groq. L'offre gratuite coupe au-delà de 20 phrases par minute : ton PC prend alors le relais.",
+              },
+              {
+                value: "cartesia",
+                label: "Cartesia (en ligne)",
+                hint: "En direct, mais il devine la langue seul et peut entendre de l'anglais.",
+              },
+            ]}
+          />
+          <Choice
+            name="voice_engine"
+            label="Voix de Jarvis"
+            options={[
+              {
+                value: "edge",
+                label: "Edge (en ligne)",
+                hint: "Gratuite, sans clé, dix voix françaises, rien ne calcule sur ton PC. Le texte des réponses part chez Microsoft.",
+              },
+              {
+                value: "cartesia",
+                label: "Cartesia (en ligne)",
+                hint: "Avec ta clé Cartesia. Edge prend le relais s'il ne répond pas.",
+              },
+            ]}
+          />
+          <p className={styles.radioHint}>
+            Sans Internet, Jarvis parle avec espeak-ng, la voix du système : robotique, mais
+            toujours là.
+          </p>
+          {voices.data && voices.data.length > 0 && (
+            <DeviceSelect
+              name={cartesia ? "voice_name" : "voice_edge"}
+              label="Timbre"
+              options={voiceOptions(voices.data)}
+            />
           )}
           {devices.data && (
             <>
@@ -288,7 +276,7 @@ export function VoiceSection() {
           )}
           <PreferenceSwitch
             name="voice_follow_up"
-            label={meta ? "Continuer sans rappuyer" : "Continuer sans redire « Hey Jarvis »"}
+            label="Continuer sans redire « Hey Jarvis »"
             hint="Après une réponse, Jarvis écoute encore six secondes."
           />
           <PreferenceSwitch

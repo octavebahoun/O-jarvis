@@ -56,9 +56,14 @@ export interface Preferences {
   voice_enabled: boolean;
   voice_input_device: string | null;
   voice_output_device: string | null;
+  /** Voix Cartesia (identifiant). */
   voice_name: string;
-  voice_engine: "auto" | "piper";
-  voice_stt: "groq" | "cartesia" | "local";
+  /** Voix qui parle : Edge (par défaut, sans clé) ou Cartesia ; espeak-ng en dernier secours. */
+  voice_engine: "edge" | "cartesia";
+  /** Voix Edge (« fr-FR-YvesNeural »). */
+  voice_edge: string;
+  /** Transcription : Whisper sur le PC (par défaut), Groq ou Cartesia. */
+  voice_stt: "local" | "groq" | "cartesia";
   wake_sensitivity: "basse" | "normale" | "haute";
   voice_follow_up: boolean;
   voice_barge_in: boolean;
@@ -125,6 +130,9 @@ export interface CartesiaVoice {
   gender: string | null;
   description: string;
 }
+
+/** Une voix d'Edge : même forme que celles de Cartesia (la description est le pays). */
+export type EdgeVoice = CartesiaVoice;
 
 export interface EngineEvent {
   id: number | null;

@@ -28,7 +28,7 @@ const VOICE: VoiceStatus = {
   state: "idle",
   enabled: true,
   error: null,
-  models: { reveil: "prêt", transcription: "prêt", voix_locale: "prêt" },
+  models: { reveil: "prêt", transcription: "prêt" },
   echo_cancel: true,
   tts_engine: "cartesia",
   tts_fallback: null,
@@ -214,10 +214,24 @@ describe("Réglages", () => {
     const { client, calls } = fakeEngine((method, path, body) => {
       const shared = common(path);
       if (shared) return shared;
+      const settings = {
+        voice_enabled: true,
+        voice_engine: "edge",
+        voice_edge: "fr-CA-SylvieNeural",
+        voice_stt: "local",
+        voice_name: "abc-1",
+      };
       if (path === "/v1/settings" && method === "PATCH")
-        return [200, { voice_enabled: true, voice_engine: "auto", ...(body as object) }];
-      if (path === "/v1/settings")
-        return [200, { voice_enabled: true, voice_engine: "auto", voice_name: "abc-1" }];
+        return [200, { ...settings, ...(body as object) }];
+      if (path === "/v1/settings") return [200, settings];
+      if (path === "/v1/voice/voices/edge")
+        return [
+          200,
+          [
+            { id: "fr-FR-YvesNeural", name: "Yves", gender: "masculine", description: "France" },
+            { id: "fr-CA-SylvieNeural", name: "Sylvie", gender: "feminine", description: "Canada" },
+          ],
+        ];
       if (path === "/v1/status") return [200, STATUS];
       return [200, []];
     });
@@ -228,6 +242,11 @@ describe("Réglages", () => {
     expect(await within(voice).findByLabelText("Micro")).toHaveDisplayValue(
       "Par défaut du système",
     );
+    // Par défaut : Whisper sur le PC écoute, Edge parle, avec le timbre choisi.
+    expect(within(voice).getByRole("radio", { name: /Sur ton PC \(Whisper\)/ })).toBeChecked();
+    expect(within(voice).getByRole("radio", { name: /Edge \(en ligne\)/ })).toBeChecked();
+    expect(await within(voice).findByLabelText("Timbre")).toHaveDisplayValue("Sylvie — Canada");
+    expect(calls.some((c) => c.path === "/v1/voice/voices")).toBe(false); // pas Cartesia
     await user.click(within(voice).getByRole("switch", { name: /Parler à Jarvis/ }));
     await waitFor(() => {
       expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ voice_enabled: false });

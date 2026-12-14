@@ -51,9 +51,10 @@ function notifyFor(event: EngineEvent): void {
     const provider = typeof event.payload.provider === "string" ? event.payload.provider : "";
     void notifyDesktop("Fournisseur indisponible", `${provider} ne répond pas : Jarvis bascule.`);
   } else if (event.type === "voice.tts_fallback") {
+    const engine = typeof event.payload.engine === "string" ? event.payload.engine : "";
     void notifyDesktop(
-      "Voix locale",
-      `Cartesia ne répond pas (${reason}) : Jarvis parle en local.`,
+      "Voix de secours",
+      `La voix choisie ne répond pas (${reason}) : ${engine === "espeak" ? "la voix du système" : "Edge"} prend le relais.`,
     );
   } else if (event.type === "voice.error") {
     void notifyDesktop(
