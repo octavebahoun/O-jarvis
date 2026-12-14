@@ -94,6 +94,19 @@ export interface BrowserGrant {
   count: number;
 }
 
+/** Un domaine d'un profil de navigateur : son nom et son nombre de cookies (aucune valeur). */
+export interface BrowserSite {
+  domain: string;
+  count: number;
+  sensitive: boolean;
+}
+
+export interface BrowserBatch {
+  imported: BrowserGrant[];
+  failed: Record<string, string>;
+  level: number;
+}
+
 export interface BrowserState {
   sources: { id: string; label: string }[];
   grants: BrowserGrant[];

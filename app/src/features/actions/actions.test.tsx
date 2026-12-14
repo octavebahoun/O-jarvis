@@ -256,6 +256,148 @@ describe("Réglages du navigateur", () => {
     expect(await screen.findByText("3 cookies de notion.so importés.")).toBeInTheDocument();
   });
 
+  const sites = [
+    { domain: "mabanque.bj", count: 4, sensitive: true },
+    { domain: "notion.so", count: 3, sensitive: false },
+    { domain: "wikipedia.org", count: 2, sensitive: false },
+  ];
+
+  function batchEngine() {
+    return fakeEngine((method, path, body) => {
+      if (path === "/v1/browser" && method === "GET") return [200, state];
+      if (path.startsWith("/v1/browser/domains")) return [200, sites];
+      if (path === "/v1/browser/cookies/batch" && method === "POST") {
+        const domains = (body as { domains: string[] }).domains;
+        return [
+          200,
+          {
+            imported: domains.map((domain) => ({
+              domain,
+              source: "chrome",
+              imported_at: "2026-10-15T12:00:00Z",
+              count: 2,
+            })),
+            failed: {},
+            level: domains.length === sites.length ? 3 : 2,
+          },
+        ];
+      }
+      if (path === "/v1/settings")
+        return [200, { reduced_motion: "system", sphere_quality: "auto" }];
+      return [200, []];
+    });
+  }
+
+  it("« Tout sélectionner » laisse les sensibles décochés et demande une seconde confirmation", async () => {
+    const { client, calls } = batchEngine();
+    const user = userEvent.setup();
+    renderScreen(<SettingsScreen />, { client, path: "/?section=navigateur" });
+    await user.click(await screen.findByRole("button", { name: "Lister les domaines" }));
+    const list = await screen.findByRole("list", { name: "Domaines du profil" });
+    expect(calls.find((c) => c.path.startsWith("/v1/browser/domains"))?.path).toBe(
+      "/v1/browser/domains?source=chrome%3ADefault",
+    );
+    expect(within(list).getByText("sensible")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tout sélectionner" }));
+    expect(within(list).getByRole("checkbox", { name: /mabanque\.bj/ })).not.toBeChecked();
+    expect(within(list).getByRole("checkbox", { name: /notion\.so/ })).toBeChecked();
+    expect(within(list).getByRole("checkbox", { name: /wikipedia\.org/ })).toBeChecked();
+    // Tous les domaines ordinaires du profil : un import en masse, même sans sensible.
+    const submit = screen.getByRole("button", { name: "Importer la sélection…" });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /Je comprends/ }));
+    await user.click(submit);
+    const dialog = await screen.findByRole("alertdialog", { name: "Importer 2 domaines ?" });
+    expect(dialog).toHaveTextContent("Seconde confirmation");
+    const named = within(dialog).getByRole("list", { name: "Domaines à importer" });
+    expect(named).toHaveTextContent("notion.so");
+    expect(named).toHaveTextContent("wikipedia.org");
+    expect(named).not.toHaveTextContent("mabanque.bj");
+    await user.click(within(dialog).getByRole("button", { name: "Importer" }));
+    await waitFor(() => {
+      const call = calls.find((c) => c.path === "/v1/browser/cookies/batch");
+      expect(call?.body).toEqual({
+        source: "chrome:Default",
+        domains: ["notion.so", "wikipedia.org"],
+        double_confirm: true,
+      });
+    });
+    expect(await screen.findByText("2 domaines importés.")).toBeInTheDocument();
+  });
+
+  it("« Tout sélectionner » ne prend que les domaines filtrés ; une seule validation", async () => {
+    const { client, calls } = batchEngine();
+    const user = userEvent.setup();
+    renderScreen(<SettingsScreen />, { client, path: "/?section=navigateur" });
+    await user.click(await screen.findByRole("button", { name: "Lister les domaines" }));
+    await user.type(await screen.findByLabelText("Filtrer les domaines"), "notion");
+    await user.click(screen.getByRole("button", { name: "Tout sélectionner" }));
+    expect(screen.queryByRole("checkbox", { name: /Je comprends/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Importer la sélection…" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Importer 1 domaine ?" });
+    expect(dialog).not.toHaveTextContent("Seconde confirmation");
+    const named = within(dialog).getByRole("list", { name: "Domaines à importer" });
+    expect(named).not.toHaveTextContent("wikipedia.org");
+    await user.click(within(dialog).getByRole("button", { name: "Importer" }));
+    await waitFor(() => {
+      const call = calls.find((c) => c.path === "/v1/browser/cookies/batch");
+      expect(call?.body).toEqual({
+        source: "chrome:Default",
+        domains: ["notion.so"],
+        double_confirm: false,
+      });
+    });
+  });
+
+  it("un domaine sensible coché demande une seconde confirmation", async () => {
+    const { client, calls } = batchEngine();
+    const user = userEvent.setup();
+    renderScreen(<SettingsScreen />, { client, path: "/?section=navigateur" });
+    await user.click(await screen.findByRole("button", { name: "Lister les domaines" }));
+    const list = await screen.findByRole("list", { name: "Domaines du profil" });
+    await user.click(screen.getByRole("button", { name: "Tout sélectionner" }));
+    await user.click(within(list).getByRole("checkbox", { name: /mabanque\.bj/ }));
+    const submit = screen.getByRole("button", { name: "Importer la sélection…" });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /Je comprends/ }));
+    await user.click(submit);
+    const dialog = await screen.findByRole("alertdialog", { name: "Importer 3 domaines ?" });
+    expect(dialog).toHaveTextContent("Seconde confirmation");
+    expect(dialog).toHaveTextContent("mabanque.bj — sensible");
+    await user.click(within(dialog).getByRole("button", { name: "Importer" }));
+    await waitFor(() => {
+      const call = calls.find((c) => c.path === "/v1/browser/cookies/batch");
+      expect(call?.body).toMatchObject({ double_confirm: true });
+    });
+  });
+
+  it("révoque tout d'un coup après confirmation", async () => {
+    const two: BrowserState = {
+      ...state,
+      grants: [
+        ...state.grants,
+        { domain: "notion.so", source: "chrome", imported_at: "2026-10-15T10:00:00Z", count: 3 },
+      ],
+    };
+    const { client, calls } = fakeEngine((method, path) => {
+      if (path === "/v1/browser" && method === "GET") return [200, two];
+      if (method === "DELETE") return [200, { revoked: ["github.com", "notion.so"] }];
+      if (path === "/v1/settings")
+        return [200, { reduced_motion: "system", sphere_quality: "auto" }];
+      return [200, []];
+    });
+    const user = userEvent.setup();
+    renderScreen(<SettingsScreen />, { client, path: "/?section=navigateur" });
+    await user.click(await screen.findByRole("button", { name: "Tout révoquer" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Révoquer les 2 domaines ?" });
+    await user.click(within(dialog).getByRole("button", { name: "Tout révoquer" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "DELETE" && c.path === "/v1/browser/cookies")).toBe(
+        true,
+      );
+    });
+  });
+
   it("révoque un domaine après confirmation", async () => {
     const { client, calls } = fakeEngine((method, path) => {
       if (path === "/v1/browser" && method === "GET") return [200, state];

@@ -9,9 +9,11 @@ import {
   useBrowser,
   useBrowserLogin,
   useImportCookies,
+  useRevokeAllCookies,
   useRevokeCookies,
 } from "../../lib/engine/queries";
 import { useEngineOnline } from "../../lib/engine/store";
+import { ImportManyBlock } from "./ImportManyBlock";
 import { PreferenceSwitch } from "./PreferenceControls";
 import type { BrowserGrant, BrowserState } from "../../lib/engine/types";
 import { formatRelative } from "../../lib/format";
@@ -201,6 +203,33 @@ function ImportBlock({ state, disabled }: { state: BrowserState; disabled: boole
   );
 }
 
+function RevokeAll({ count, disabled }: { count: number; disabled: boolean }) {
+  const revokeAll = useRevokeAllCookies();
+  return (
+    <div className={styles.blockForm}>
+      <ConfirmDialog
+        trigger={
+          <Button size="sm" variant="ghost" disabled={disabled} busy={revokeAll.isPending}>
+            Tout révoquer
+          </Button>
+        }
+        title={`Révoquer les ${count} domaines ?`}
+        description="Jarvis efface tous les cookies importés et n'utilisera plus aucune de tes sessions. Tu pourras en réautoriser plus tard."
+        confirmLabel="Tout révoquer"
+        cancelLabel="Garder"
+        onConfirm={() => {
+          revokeAll.mutate();
+        }}
+      />
+      {revokeAll.isError && (
+        <p className={styles.ko} role="alert">
+          {describeError(revokeAll.error)}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function GrantRow({ grant, disabled }: { grant: BrowserGrant; disabled: boolean }) {
   const revoke = useRevokeCookies();
   return (
@@ -275,6 +304,7 @@ export function BrowserSection() {
         <div className={styles.secrets}>
           <LoginBlock state={state} disabled={disabled} />
           <ImportBlock key={state.sources.length} state={state} disabled={disabled} />
+          <ImportManyBlock key={`many-${state.sources.length}`} state={state} disabled={disabled} />
         </div>
       </div>
       <div className={styles.group}>
@@ -285,11 +315,16 @@ export function BrowserSection() {
         {state.grants.length === 0 ? (
           <p className={styles.note}>Aucun : Jarvis navigue sans aucune de tes sessions.</p>
         ) : (
-          <ul className={styles.secrets} aria-label="Domaines autorisés">
-            {state.grants.map((grant) => (
-              <GrantRow key={grant.domain} grant={grant} disabled={disabled} />
-            ))}
-          </ul>
+          <>
+            <ul className={styles.secrets} aria-label="Domaines autorisés">
+              {state.grants.map((grant) => (
+                <GrantRow key={grant.domain} grant={grant} disabled={disabled} />
+              ))}
+            </ul>
+            {state.grants.length > 1 && (
+              <RevokeAll count={state.grants.length} disabled={disabled} />
+            )}
+          </>
         )}
       </div>
     </>

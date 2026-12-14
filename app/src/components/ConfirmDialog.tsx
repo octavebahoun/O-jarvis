@@ -13,6 +13,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = "Annuler",
   onConfirm,
+  children,
 }: {
   trigger: ReactNode;
   title: string;
@@ -20,6 +21,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   cancelLabel?: string;
   onConfirm: () => void;
+  /** Détail affiché sous la description (ex. la liste exacte de ce qui sera fait). */
+  children?: ReactNode;
 }) {
   return (
     <AlertDialog.Root>
@@ -30,6 +33,7 @@ export function ConfirmDialog({
           <ShieldAlert className={styles.icon} aria-hidden="true" />
           <AlertDialog.Title className={styles.title}>{title}</AlertDialog.Title>
           <AlertDialog.Description className={styles.text}>{description}</AlertDialog.Description>
+          {children && <div className={styles.details}>{children}</div>}
           <div className={styles.actions}>
             <AlertDialog.Cancel asChild>
               <Button>{cancelLabel}</Button>

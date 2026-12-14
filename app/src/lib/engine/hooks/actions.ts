@@ -5,7 +5,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEngineStore } from "../store";
 import type {
   AuditPage,
+  BrowserBatch,
   BrowserGrant,
+  BrowserSite,
   BrowserState,
   ScreenShareState,
   Plan,
@@ -140,6 +142,38 @@ export function useImportCookies() {
   return useMutation({
     mutationFn: (body: { source: string; domain: string }) =>
       requireClient(client).post<BrowserGrant>("/v1/browser/cookies", body),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["browser"] }),
+  });
+}
+
+/** Les domaines d'un profil, lus seulement quand tu le demandes (source non nul). */
+export function useBrowserDomains(source: string | null) {
+  const client = useEngineStore((s) => s.client);
+  return useQuery({
+    queryKey: ["browser-domains", source],
+    queryFn: () =>
+      requireClient(client).get<BrowserSite[]>(
+        `/v1/browser/domains?source=${encodeURIComponent(source ?? "")}`,
+      ),
+    enabled: client !== null && source !== null,
+  });
+}
+
+export function useImportManyCookies() {
+  const client = useEngineStore((s) => s.client);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { source: string; domains: string[]; double_confirm: boolean }) =>
+      requireClient(client).post<BrowserBatch>("/v1/browser/cookies/batch", body),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["browser"] }),
+  });
+}
+
+export function useRevokeAllCookies() {
+  const client = useEngineStore((s) => s.client);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => requireClient(client).delete<{ revoked: string[] }>("/v1/browser/cookies"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["browser"] }),
   });
 }

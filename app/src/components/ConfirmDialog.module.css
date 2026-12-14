@@ -35,6 +35,13 @@
   color: var(--color-text-muted);
 }
 
+.details {
+  max-height: 14rem;
+  margin-top: var(--space-3);
+  overflow-y: auto;
+  font-size: var(--text-sm);
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;
