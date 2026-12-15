@@ -12,7 +12,15 @@ import asyncio
 import json
 from typing import Any
 
-from ojarvis.agent.plans import FINISHED, PLACEHOLDER, PlanRecord, PlanStatus, PlanStore
+from ojarvis.agent.plans import (
+    FINISHED,
+    PLACEHOLDER,
+    PlanIn,
+    PlanRecord,
+    PlanStatus,
+    PlanStore,
+    StepIn,
+)
 from ojarvis.audit.journal import AuditJournal
 from ojarvis.context.engine import PERSONA
 from ojarvis.conversations.store import ConversationStore
@@ -265,6 +273,7 @@ class PlanExecutor:
             await self._publish(plan_id, step=step.position, step_status="done")
             body = as_data(output.text, origin=output.source) if output.external else output.text
             sections.append(f"Étape {step.position}, faite ({step.description}) :\n{body}")
+            await self._propose_follow_up(output, plan, sections)
         status: PlanStatus = "stopped" if stopped else "failed" if failed else "done"
         if await self._in_shell(plan):
             # En mode shell, Jarvis lit lui-même les résultats au tour suivant (il corrige,
@@ -292,6 +301,34 @@ class PlanExecutor:
             "plan.finished",
             {"id": plan_id, "status": status, "conversation_id": plan.conversation_id},
         )
+
+    async def _propose_follow_up(
+        self, output: ToolOutput, plan: PlanRecord, sections: list[str]
+    ) -> None:
+        """L'étape propose sa suite (activer un skill créé après ta validation) : un nouveau
+        plan, qui attend ta décision comme celui proposé pendant la conversation."""
+        follow = output.follow_up
+        if follow is None:
+            return
+        plan_in = PlanIn(
+            titre=follow.why[:120],
+            etapes=[StepIn(outil=follow.tool, arguments=follow.arguments, pourquoi=follow.why)],
+        )
+        try:
+            proposed = await self._plans.create(
+                plan_in,
+                conversation_id=plan.conversation_id,
+                request=plan.request,
+                tainted=plan.tainted,
+            )
+        except EngineError as exc:
+            log.warning("follow_up_not_proposed", plan=plan.id, error=exc.message)
+            return
+        await self._bus.publish(
+            "plan.proposed",
+            {"id": proposed.id, "title": proposed.title, "max_level": proposed.max_level},
+        )
+        sections.append(f"Suite proposée, en attente de ta validation : {proposed.title}.")
 
     async def _in_shell(self, plan: PlanRecord) -> bool:
         if not plan.conversation_id:
