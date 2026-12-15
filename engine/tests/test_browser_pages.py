@@ -26,6 +26,7 @@ from ojarvis.tools.browser import (
     BrowserRead,
     Key,
 )
+from ojarvis.tools.browser_fields import BrowserCheck, BrowserChoose, BrowserScroll
 
 
 class Site(BaseHTTPRequestHandler):
@@ -72,6 +73,24 @@ class Site(BaseHTTPRequestHandler):
                 "onkeydown=\"if (event.key === 'Enter') location = '/trouve?q=' + q.value\">"
                 "<dialog open id=d onkeydown=\"if (event.key === 'Escape') d.close()\">"
                 "<p>Accepter les cookies ?</p></dialog>"
+            ),
+            "/formulaire": (
+                "<title>Commande</title><p id=etat>Rien</p>"
+                "<label>Pays <select id=pays onchange=\"etat.innerText='Pays : ' + this.value\">"
+                "<option>France</option><option>Belgique</option><option>Côte d'Ivoire</option>"
+                "</select></label>"
+                "<label><input type=checkbox id=cgv> J'accepte les conditions</label>"
+                "<label><input type=radio name=l checked> Standard</label>"
+                "<label><input type=radio name=l> Express</label>"
+            ),
+            # Un fil qui charge la suite au défilement, trois fois, puis s'arrête.
+            "/fil": (
+                "<title>Fil</title><main id=f></main><script>"
+                "let lot = 0; const more = () => { lot += 1; for (let i = 1; i <= 10; i++) {"
+                "const p = document.createElement('p'); p.style.height = '300px';"
+                "p.innerText = `Lot ${lot}, message ${i}`; f.append(p); } };"
+                "more(); addEventListener('scroll', () => { if (lot < 3 && innerHeight + scrollY"
+                " >= document.body.scrollHeight - 400) setTimeout(more, 300); });</script>"
             ),
             "/app": (
                 "<title>Accueil</title><nav><a href='/blog'>Blog</a> <a href='/aide'>Aide</a>"
@@ -223,6 +242,66 @@ async def test_escape_closes_a_window_and_keys_are_a_closed_list(browser: Any, s
         key.parse({"touche": "Entrée", "element": "Recherche"})
     with pytest.raises(InvalidToolArgumentsError, match="nom et son numéro"):
         key.parse({"touche": "Entrée", "numero": 1})
+
+
+async def test_lists_and_boxes_are_shown_checked_and_changed(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    ctx = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, home=Path("/"))
+    chooser, checker = BrowserChoose(session), BrowserCheck(session)
+    view = await session.goto(f"http://127.0.0.1:{site}/formulaire")
+    lines = view.render()
+    assert "[1] liste « Pays » (choisi : France ; choix : France, Belgique, Côte d'Ivoire)" in lines
+    assert "[2] case « J'accepte les conditions » (non cochée)" in lines
+    assert "[3] choix « Standard » (cochée)" in lines
+    pick = chooser.parse({"element": "Pays", "valeur": "cote d'ivoire", "numero": 1})
+    assert chooser.level_for(pick) == Level.AGIR
+    assert chooser.describe(pick) == "Choisir « cote d'ivoire » dans la liste « Pays » (n° 1)"
+    chosen = await chooser.run(pick, ctx)
+    assert "Pays : Côte d'Ivoire" in chosen.text  # la page a vu le changement
+    with pytest.raises(InvalidInputError, match="n'est pas dans la liste"):
+        await session.choose("Pays", "Japon")
+    with pytest.raises(InvalidInputError, match="pas une liste"):
+        await session.choose("J'accepte les conditions", "France")
+    box = checker.parse({"element": "J'accepte les conditions", "numero": 2})
+    assert (
+        checker.describe(box) == "Cocher « J'accepte les conditions » (n° 2) dans la page ouverte"
+    )
+    assert "« J'accepte les conditions » (cochée)" in (await checker.run(box, ctx)).text
+    off = await session.check("J'accepte les conditions", False)
+    assert "« J'accepte les conditions » (non cochée)" in off.render()
+    express = await session.check("Express", True)
+    assert "« Standard » (non cochée)" in express.render()
+    with pytest.raises(InvalidInputError, match="radio ne se décoche pas"):
+        await session.check("Express", False)
+    with pytest.raises(InvalidInputError, match="pas une case"):
+        await session.check("Pays", True)
+
+
+async def test_scrolling_reads_a_long_feed_to_its_end(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    ctx = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, home=Path("/"))
+    scroller = BrowserScroll(session)
+    down = scroller.parse({})
+    assert scroller.level_for(down) == Level.LIRE
+    assert scroller.describe(down) == "Faire défiler la page vers le bas"
+    await session.goto(f"http://127.0.0.1:{site}/fil")
+    first = await scroller.run(down, ctx)
+    assert "Position : " in first.text
+    assert "Lot 1, message 1\n" not in first.text  # on lit l'écran où l'on est arrivé
+    view = first
+    for _ in range(40):
+        if "bas de la page atteint" in view.text:
+            break
+        view = await scroller.run(down, ctx)
+    assert "Position : bas de la page atteint" in view.text
+    assert "Lot 3, message 10" in view.text  # la suite chargée au défilement est lue
+    bottom = await session.scroll(down=True)  # déjà en bas : on y reste
+    assert bottom.position == "bas de la page atteint"
+    up = await session.scroll(down=False)
+    assert "bas de la page atteint" not in up.render()
+    top = bottom.text.splitlines()[0]
+    assert up.text.splitlines()[0] != top  # on est remonté d'un écran
+    assert top in up.text
 
 
 async def test_a_redirect_to_a_private_address_is_blocked(browser: Any, site: int) -> None:
