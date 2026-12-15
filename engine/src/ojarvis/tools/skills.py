@@ -48,7 +48,8 @@ class CreateSkill(Tool[SkillDefinition]):
         "confirme deux fois."
     )
     Args: ClassVar[type[ToolArgs]] = SkillDefinition
-    level: ClassVar[Level] = Level.LIRE
+    #: Écrire du code durable passe par ta validation, même si l'activation redemande.
+    level: ClassVar[Level] = Level.AGIR
 
     def __init__(self, skills: SkillService) -> None:
         self._skills = skills

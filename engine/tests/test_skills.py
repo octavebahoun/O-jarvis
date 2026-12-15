@@ -237,9 +237,17 @@ def test_jarvis_creates_a_skill_asks_then_uses_it(
 
     llm["deepseek"]._script = script
     events = chat(client, "Crée-toi un skill qui compte les jours entre deux dates.")
+    # Écrire un skill passe d'abord par ta validation (niveau 2).
+    creation = next(d for e, d in events if e == "plan")
+    assert creation["max_level"] == 2
+    assert services.skills.known("jours-entre-dates", "1.0.0") is None
+    client.post(f"/v1/plans/{creation['id']}/approve", json={})
+    assert wait_plan(client, creation["id"])["status"] == "done"
     assert services.skills.known("jours-entre-dates", "1.0.0").status == "pret"  # type: ignore[union-attr]
     assert TOOL not in services.tools  # pas encore : il attend ta confirmation
-    plan = next(d for e, d in events if e == "plan")
+    # Ses tests réussis, l'activation est proposée à part (double confirmation).
+    pending = client.get("/v1/plans", params={"status": "pending"}).json()
+    plan = next(p for p in pending if p["steps"][0]["tool"] == "activer_skill")
     assert plan["max_level"] == 3
     step = plan["steps"][0]["description"]
     assert "outils : jours_entre" in step
