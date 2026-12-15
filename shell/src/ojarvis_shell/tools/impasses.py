@@ -47,7 +47,7 @@ class NoteImpasse(Tool[NoteArgs]):
     )
     Args: ClassVar[type[ToolArgs]] = NoteArgs
     level: ClassVar[Level] = Level.LIRE
-    shell_only: ClassVar[bool] = True
+    terminal_tool: ClassVar[bool] = True
 
     def __init__(self, memory: MemoryStore) -> None:
         self._memory = memory
@@ -81,7 +81,7 @@ class ConsultImpasses(Tool[ConsultArgs]):
     )
     Args: ClassVar[type[ToolArgs]] = ConsultArgs
     level: ClassVar[Level] = Level.LIRE
-    shell_only: ClassVar[bool] = True
+    terminal_tool: ClassVar[bool] = True
 
     def __init__(self, memory: MemoryStore, *, floor: float) -> None:
         self._memory = memory

@@ -106,7 +106,7 @@ class PermissionGate:
         tool, args, level = self.check(name, raw_args)
         summary = tool.describe(args)
         # Toute commande du mode shell va au journal, lectures comprises : elle touche ta machine.
-        journaled = level >= Level.AGIR or tool.shell_only
+        journaled = level >= Level.AGIR or tool.terminal_tool
         plan_id = approval.plan_id if approval else None
         if level >= Level.AGIR:
             if approval is None:
