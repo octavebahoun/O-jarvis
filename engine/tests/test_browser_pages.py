@@ -50,6 +50,14 @@ class Site(BaseHTTPRequestHandler):
                 f"<title>Qui</title><p>Cookies reçus : {self.headers.get('Cookie') or 'aucun'}</p>"
             ),
             # Une app web : un clic change l'adresse sans recharger, la page arrive après.
+            # Deux « Ajouter » : seul le numéro les distingue.
+            "/panier": (
+                "<title>Panier</title><p id=etat>Panier vide</p>"
+                "<div>Thé vert <button onclick=\"etat.innerText='Ajouté : thé vert'\">Ajouter"
+                "</button></div><div>Thé noir <button id=noir "
+                "onclick=\"etat.innerText='Ajouté : thé noir'\">Ajouter</button></div>"
+                "<label>Note <input name=note></label>"
+            ),
             "/app": (
                 "<title>Accueil</title><nav><a href='/blog'>Blog</a> <a href='/aide'>Aide</a>"
                 "</nav><main id=m><p>Bienvenue sur la page d'accueil.</p>"
@@ -101,7 +109,7 @@ async def test_reading_filling_and_clicking_a_local_page(browser: Any, site: int
     assert view.title == "Boutique"
     assert "Boutique de test" in view.text
     assert "Texte caché" not in view.text  # seul le texte affiché est lu
-    assert {"kind": "bouton", "label": "Chercher"} in view.elements
+    assert {"ref": 2, "kind": "bouton", "label": "Chercher"} in view.elements
     _, tables = await session.tables()
     assert tables == [[["Thé", "Prix"], ["Vert", "4 €"]]]
     _, links = await session.links()
@@ -129,6 +137,40 @@ async def test_a_click_in_a_web_app_waits_for_the_new_page(browser: Any, site: i
     await session.goto(f"http://127.0.0.1:{site}/app")
     with pytest.raises(NotFoundError, match="ambigu"):
         await session.click("Aide")  # deux « Aide » vers deux pages : Jarvis ne devine pas
+
+
+async def test_numbered_elements_tell_twins_apart_and_are_checked_before_acting(
+    browser: Any, site: int
+) -> None:
+    session, _, _ = browser
+    view = await session.goto(f"http://127.0.0.1:{site}/panier")
+    assert "- [1] bouton « Ajouter »\n- [2] bouton « Ajouter »" in view.render()
+    with pytest.raises(NotFoundError, match="numéro"):
+        await session.click("Ajouter")  # deux « Ajouter » : le nom seul ne suffit pas
+    after = await session.click("ajouter", ref=2)  # casse et accents ne comptent pas
+    assert "Ajouté : thé noir" in after.text
+    with pytest.raises(NotFoundError, match="est « Ajouter », pas « Supprimer »"):
+        await session.click("Supprimer", ref=1)
+    with pytest.raises(InvalidInputError, match="pas un champ"):
+        await session.fill("Ajouter", "x", ref=1)
+    note = next(e["ref"] for e in after.elements if e["label"] == "Note")
+    assert (await session.fill("Note", "pour demain", ref=note)).url.endswith("/panier")
+    # La page change après la lecture : le n° 2 s'appelle maintenant « Supprimer ».
+    await session._page.evaluate(
+        "() => { document.getElementById('noir').innerText = 'Supprimer'; }"
+    )
+    with pytest.raises(NotFoundError, match="est « Supprimer », pas « Ajouter »"):
+        await session.click("Ajouter", ref=2)
+    await session._page.evaluate("() => document.getElementById('noir').remove()")
+    with pytest.raises(NotFoundError, match="n'est plus dans la page"):
+        await session.click("Supprimer", ref=2)
+    with pytest.raises(NotFoundError, match="Pas d'élément n° 40"):
+        await session.click("Ajouter", ref=40)
+    # Une autre page : les numéros de l'ancienne ne valent plus rien.
+    await session.goto(f"http://127.0.0.1:{site}/app")
+    session._page = await session._contexts[False].new_page()
+    with pytest.raises(NotFoundError, match="ne valent plus"):
+        await session.click("Blog", ref=1)
 
 
 async def test_a_redirect_to_a_private_address_is_blocked(browser: Any, site: int) -> None:
@@ -165,7 +207,7 @@ async def test_browser_tools_and_their_levels(browser: Any, site: int) -> None:
     out = await opener.run(args, ctx)
     assert out.external
     assert out.source == url
-    assert "- bouton « Chercher »" in out.text
+    assert "- [2] bouton « Chercher »" in out.text
     links = await reader.run(reader.parse({"quoi": "liens"}), ctx)
     assert f"Qui suis-je → http://127.0.0.1:{site}/qui" in links.text
     tables = await reader.run(reader.parse({"quoi": "tableaux"}), ctx)
@@ -183,6 +225,10 @@ async def test_browser_tools_and_their_levels(browser: Any, site: int) -> None:
         clicker.describe(clicker.parse({"element": "Chercher"}))
         == "Cliquer sur « Chercher » dans la page ouverte"
     )
+    twin = clicker.parse({"element": "Ajouter", "numero": 2})
+    assert clicker.describe(twin) == "Cliquer sur « Ajouter » (n° 2) dans la page ouverte"
+    note = filler.parse({"champ": "Note", "valeur": "x", "numero": 3})
+    assert filler.describe(note) == "Écrire « x » dans le champ « Note » (n° 3)"
     granted.add("127.0.0.1")
     assert opener.level_for(args) == Level.AGIR
     assert "avec ta session" in opener.describe(args)
