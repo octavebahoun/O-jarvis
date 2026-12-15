@@ -39,6 +39,8 @@ WAKE_MIN = 10
 WAKE_EVERY_S = 0.5
 WAKE_MAX_S = 8.0
 WAKE_POLLS = 16
+#: Une application qu'on vient d'ouvrir : sa fenêtre est attendue 5 s au plus.
+APPEAR_POLLS = 10
 
 
 class Bus(Protocol):
@@ -107,11 +109,24 @@ def read(
     """La fenêtre `query` (vide : celle au premier plan), avec la valeur de ses champs."""
     mine = own if own is not None else {os.getpid(), os.getppid()}
     with opener() as bus:
-        chosen = choose(list(candidates(bus, names, mine)), query)
+        chosen = appeared(bus, names, mine, query, sleep)
         shown = full(bus, chosen.app, chosen.label, chosen.window)
         if chosen.app.toolkit.casefold() in LAZY and len(shown.elements) < WAKE_MIN:
             shown = wake(bus, chosen, shown, sleep)
         return shown
+
+
+def appeared(bus: Bus, names: dict[int, str], own: set[int], query: str, sleep: Sleep) -> Candidate:
+    """La fenêtre voulue ; une application qu'on vient d'ouvrir n'a pas encore la sienne :
+    on la cherche encore, 5 s au plus, avant de dire qu'elle n'existe pas."""
+    for _ in range(APPEAR_POLLS):
+        try:
+            return choose(list(candidates(bus, names, own)), query)
+        except NotFoundError as missing:
+            if missing.code != "window_not_found":
+                raise
+        sleep(WAKE_EVERY_S)
+    return choose(list(candidates(bus, names, own)), query)
 
 
 def wake(bus: Bus, chosen: Candidate, shown: WindowView, sleep: Sleep) -> WindowView:

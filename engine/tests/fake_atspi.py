@@ -47,6 +47,8 @@ class Obj:
     stubborn: bool = False
     #: Un clic cache cet objet (une fenêtre qui se ferme).
     closes: str = ""
+    #: Un champ GTK 4 d'une ligne : pas d'écriture par AT-SPI (EditableText), seulement le clavier.
+    keyboard_only: bool = False
 
 
 @dataclass
@@ -104,6 +106,8 @@ def refused(member: str, obj: Obj) -> bool:
     """L'objet n'a pas l'interface de cette méthode (Action, Text)."""
     if member in ("GetActions", "DoAction"):
         return obj.actions is None
+    if member in ("InsertText", "SetTextContents") and obj.keyboard_only:
+        return True
     return member in ("GetText", "InsertText", "SetTextContents") and obj.role not in TEXT_ROLES
 
 
@@ -169,11 +173,23 @@ class FakeConnection:
             "Get": ("v", (("s", obj.name),)),
             "GetAll": ("a{sv}", (props,)),
             "GetActions": ("a(sss)", ([(a, a, "") for a in obj.actions or []],)),
+            "GetInterfaces": ("as", (interfaces(obj),)),
         }
         return replies[member]
 
 
 Reply = tuple[str, tuple[Any, ...]]
+
+
+def interfaces(obj: Obj) -> list[str]:
+    names = ["org.a11y.atspi.Accessible", "org.a11y.atspi.Component"]
+    if obj.actions is not None:
+        names.append("org.a11y.atspi.Action")
+    if obj.role in TEXT_ROLES:
+        names.append("org.a11y.atspi.Text")
+        if not obj.keyboard_only:
+            names.append("org.a11y.atspi.EditableText")
+    return names
 
 
 def changed(msg: Message, member: str, app: FakeApp, obj: Obj) -> Reply | None:

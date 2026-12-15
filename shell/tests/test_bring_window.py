@@ -52,6 +52,9 @@ class FakeRemote:
     async def tap(self, key: int) -> None:
         self.taps.append(key)
 
+    async def chord(self, held: int, key: int) -> None:
+        self.taps.append(held << 32 | key)
+
 
 def portal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[PortalPointer, FakeRemote]:
     pointer = PortalPointer(tmp_path / "jeton")

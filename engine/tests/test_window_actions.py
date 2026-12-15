@@ -7,7 +7,6 @@ dans la même fenêtre. Sinon rien n'est fait.
 from __future__ import annotations
 
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -16,9 +15,9 @@ import pytest
 
 from ojarvis.core.errors import ConflictError, EngineError, NotFoundError, UpstreamError
 from ojarvis.desktop.accessibility import act
-from ojarvis.desktop.accessibility.act import WindowRefs
 from ojarvis.desktop.accessibility.atspi import ROOT
 from ojarvis.desktop.accessibility.reader import read
+from ojarvis.desktop.accessibility.refs import WindowRefs
 from ojarvis.tools.base import ToolContext
 from ojarvis.tools.windows import ClickArgs, ClickWindow, WriteArgs, WriteWindow
 from tests.fake_atspi import MULTI_LINE, READ_ONLY, SHOWN, FakeApp, Obj, desktop, opener
@@ -32,6 +31,14 @@ def no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(act, "SETTLE_S", 0)
 
 
+class FakeTypist:
+    def __init__(self) -> None:
+        self.typed: list[tuple[str, bool]] = []
+
+    async def type_text(self, text: str, *, replace: bool) -> None:
+        self.typed.append((text, replace))
+
+
 class Window:
     """La fenêtre « Mes documents » lue, et les deux outils prêts à agir dessus."""
 
@@ -41,9 +48,9 @@ class Window:
         conn = Conn(self.apps)
         self.refs = WindowRefs()
         self.refs.remember(read("documents", {}, own={700}, opener=opener(conn)))
-        perform = partial(act.perform, opener=opener(conn))
-        self.click = ClickWindow(self.refs, perform)
-        self.write = WriteWindow(self.refs, perform)
+        self.typist = FakeTypist()
+        self.click = ClickWindow(self.refs, opener(conn))
+        self.write = WriteWindow(self.refs, opener(conn), self.typist)
 
 
 async def test_a_click_goes_through_the_application_and_the_window_is_read_again() -> None:
@@ -77,7 +84,7 @@ async def test_nothing_is_done_on_a_greyed_or_misnamed_element() -> None:
         await w.click.run(ClickArgs(numero=40, element="Retour"), CTX)
     assert unknown.value.code == "element_unknown"
     assert w.objects["/delete"].done == w.objects["/back"].done == []
-    fresh = ClickWindow(WindowRefs(), partial(act.perform, opener=opener(Conn(desktop()))))
+    fresh = ClickWindow(WindowRefs(), opener(Conn(desktop())))
     with pytest.raises(NotFoundError) as unread:
         await fresh.run(ClickArgs(numero=1, element="Retour"), CTX)
     assert unread.value.code == "window_not_read"
@@ -187,3 +194,68 @@ async def test_an_unnamed_field_is_written_as_sans_nom_while_it_stays_unnamed() 
     with pytest.raises(ConflictError) as renamed:
         await w.write.run(WriteArgs(numero=3, champ="sans nom", texte="1"), CTX)
     assert renamed.value.code == "element_changed"
+
+
+async def test_in_a_plan_names_are_looked_up_in_the_window_read_after_the_last_step() -> None:
+    # Un clic ouvre la recherche : le champ apparaît, les numéros bougent. Sans numéro,
+    # l'étape suivante trouve le champ dans la fenêtre relue après le clic.
+    apps = desktop()
+    objects = apps[0].objects
+    objects["/search"].states = 0  # pas encore affiché
+    objects["/search"].name = ""
+    objects["/back"].actions = ["Click"]
+    w = Window(apps)
+    assert (
+        [e.kind for e in w.refs.view.elements if e.kind == "champ"] == [] if w.refs.view else False
+    )
+    objects["/search"].states = (1 << 24) | (1 << 25) | (1 << 7)  # le clic va l'afficher
+    await w.click.run(ClickArgs(element="Retour"), CTX)
+    args = WriteArgs(champ="", texte="png")
+    assert w.write.describe(args).startswith(
+        "Écrire « png » en remplaçant le texte de l'unique champ"
+    )
+    await w.write.run(args, CTX)
+    assert objects["/search"].text == "png"
+
+
+async def test_a_name_that_fits_several_elements_or_none_is_refused() -> None:
+    apps = desktop()
+    apps[0].objects["/caption"] = Obj(43, "Retour au début", SHOWN, actions=["Click"])
+    w = Window(apps)
+    # « Retour » est exactement le nom d'un seul : il gagne sur « Retour au début ».
+    await w.click.run(ClickArgs(element="retour"), CTX)
+    assert w.objects["/back"].done == ["Click"]
+    with pytest.raises(ConflictError) as several:
+        await w.click.run(ClickArgs(element="Ret"), CTX)
+    assert several.value.code == "element_ambiguous"
+    assert "n° 1 « Retour »" in several.value.message
+    with pytest.raises(NotFoundError) as none:
+        await w.write.run(WriteArgs(champ="Adresse", texte="x"), CTX)
+    assert none.value.code == "element_unknown"
+    assert "« Rechercher »" in none.value.message  # les champs qu'il y a
+
+
+async def test_a_gtk4_field_is_typed_on_the_keyboard_only_when_its_window_is_in_front() -> None:
+    apps = desktop()
+    apps[0].objects["/search"].keyboard_only = True
+    w = Window(apps)
+    args = WriteArgs(champ="Rechercher", texte="png")
+    with pytest.raises(ConflictError) as behind:
+        await w.write.run(args, CTX)
+    assert behind.value.code == "window_not_in_front"
+    assert "ramener_fenetre" in behind.value.message
+    assert w.typist.typed == []
+    w.objects["/w"].states = SHOWN | (1 << 1)  # devant
+    out = await w.write.run(args, CTX)
+    assert w.typist.typed == [("png", True)]
+    assert out.text.startswith("Texte tapé au clavier dans « Rechercher » (n° 3)")
+    await w.write.run(WriteArgs(champ="Rechercher", texte=" 2025", ajouter=True), CTX)
+    assert w.typist.typed[-1] == (" 2025", False)
+    w.write.typist = None
+    with pytest.raises(ConflictError) as no_keyboard:
+        await w.write.run(args, CTX)
+    assert no_keyboard.value.code == "keyboard_unavailable"
+    w.objects["/search"].states = MULTI_LINE
+    with pytest.raises(ConflictError) as document:
+        await w.write.run(args, CTX)
+    assert document.value.code == "would_erase"

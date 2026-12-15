@@ -22,7 +22,7 @@ from pydantic import Field
 
 from ojarvis.core.errors import ConflictError, InvalidInputError, NotFoundError
 from ojarvis.desktop import apps as applications
-from ojarvis.desktop.accessibility.act import WindowRefs
+from ojarvis.desktop.accessibility.refs import WindowRefs
 from ojarvis.desktop.screen import capture
 from ojarvis.llm.router import ModelRouter
 from ojarvis.media.images import ImageShelf

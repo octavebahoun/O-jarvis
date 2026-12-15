@@ -13,12 +13,13 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
 
 from ojarvis.core.errors import ConflictError, NotFoundError, UpstreamError
 from ojarvis.desktop.accessibility.atspi import ROOT, App, Atspi, Call, Node, connect
 from ojarvis.desktop.accessibility.reader import full
+from ojarvis.desktop.accessibility.refs import Target
 from ojarvis.desktop.accessibility.window import (
+    ACTIVE,
     EDITABLE,
     READ_ONLY,
     SENSITIVE,
@@ -31,6 +32,7 @@ from ojarvis.desktop.accessibility.window import (
 )
 
 ACTION = "org.a11y.atspi.Action"
+ACCESSIBLE = "org.a11y.atspi.Accessible"
 EDITABLE_TEXT = "org.a11y.atspi.EditableText"
 TEXT = "org.a11y.atspi.Text"
 MULTI_LINE = 17
@@ -41,68 +43,6 @@ LONG_TEXT = 200
 CLICKS = ("click", "press", "activate", "toggle", "jump", "open")
 #: Au-delà, la remontée vers la fenêtre s'arrête : l'élément n'y est plus.
 MAX_DEPTH = 80
-
-
-@dataclass(frozen=True)
-class Target:
-    """Un élément de la dernière lecture, avec ce qu'il faut pour le revérifier."""
-
-    ref: int
-    kind: str
-    label: str
-    path: str
-    inner: tuple[str, ...]
-    bus: str
-    window: str
-    title: str
-    app: str
-
-    def named(self) -> str:
-        return f"« {self.label} » (n° {self.ref})"
-
-
-class WindowRefs:
-    """La dernière fenêtre lue : ses numéros ne valent que pour elle."""
-
-    def __init__(self) -> None:
-        self._view: WindowView | None = None
-
-    def remember(self, view: WindowView | None) -> None:
-        self._view = view
-
-    @property
-    def view(self) -> WindowView | None:
-        return self._view
-
-    def target(self, ref: int, label: str) -> Target:
-        view = self._view
-        if view is None:
-            raise NotFoundError(
-                "Lis d'abord la fenêtre (lire_fenetre) : les numéros viennent de sa lecture.",
-                code="window_not_read",
-            )
-        element = next((e for e in view.elements if e.ref == ref), None)
-        if element is None:
-            raise NotFoundError(
-                f"Pas d'élément n° {ref} dans « {view.title} » : relis la fenêtre.",
-                code="element_unknown",
-            )
-        if not same(label, element.label):
-            raise ConflictError(
-                f"L'élément n° {ref} est « {element.label} », pas « {label} » : rien n'a été fait.",
-                code="element_mismatch",
-            )
-        return Target(
-            ref, element.kind, element.label, element.path, element.inner,
-            view.bus, view.window, view.title, view.app,
-        )  # fmt: skip
-
-
-def same(wanted: str, actual: str) -> bool:
-    """Le nom donné est celui de l'élément, ou une partie (« Supprimer » pour « Supprimer
-    le fichier »), sans compter casse ni accents."""
-    a, b = fold(wanted), fold(actual)
-    return bool(a) and a in b
 
 
 def check(bus: Atspi, target: Target, path: str | None = None) -> Node:
@@ -183,7 +123,8 @@ def _click_action(bus: Atspi, app_bus: str, path: str) -> int | None:
     return next((i for i, name in enumerate(names) if name in CLICKS), None)
 
 
-def write(bus: Atspi, target: Target, text: str, *, append: bool) -> None:
+def writable(bus: Atspi, target: Target) -> Node:
+    """Un champ où Jarvis peut écrire, relu : jamais un mot de passe, ni en lecture seule."""
     if target.kind == "mot de passe":
         raise ConflictError(
             "Jarvis n'écrit jamais de mot de passe : tape-le toi-même.", code="password_field"
@@ -194,7 +135,44 @@ def write(bus: Atspi, target: Target, text: str, *, append: bool) -> None:
             code="not_a_field",
         )
     node = check(bus, target)
-    if not node.has(EDITABLE) or node.has(READ_ONLY):
+    if node.has(READ_ONLY):
+        raise ConflictError(
+            f"{target.named()} est en lecture seule : rien n'a été fait.", code="read_only"
+        )
+    return node
+
+
+def by_keyboard(bus: Atspi, target: Target) -> bool:
+    """Vrai si le champ ne s'écrit qu'au clavier : GTK 4 ne publie pas l'écriture
+    (`EditableText`) de ses champs d'une ligne. Le clavier écrit dans la fenêtre qui est
+    devant : celle du champ doit l'être, sinon les lettres partiraient ailleurs."""
+    node = writable(bus, target)
+    try:
+        interfaces = bus.one(Call(target.bus, target.path, ACCESSIBLE, "GetInterfaces"))[0]
+    except Exception:  # un objet qui ne dit pas ses interfaces : on tente l'écriture directe
+        return False
+    if EDITABLE_TEXT in interfaces:
+        return False
+    if node.has(MULTI_LINE):
+        raise ConflictError(
+            f"{target.named()} est un texte de plusieurs lignes qui ne s'écrit qu'au clavier : "
+            "Jarvis n'y tape pas (il pourrait tout remplacer). Rien n'a été tapé.",
+            code="would_erase",
+        )
+    window = bus.node(target.bus, target.window)
+    if window is None or not window.has(ACTIVE):
+        raise ConflictError(
+            f"{target.named()} ne s'écrit qu'au clavier, et la fenêtre « {target.title} » "
+            "n'est pas devant : ramène-la d'abord (ramener_fenetre), sinon les lettres "
+            "partiraient ailleurs. Rien n'a été tapé.",
+            code="window_not_in_front",
+        )
+    return True
+
+
+def write(bus: Atspi, target: Target, text: str, *, append: bool) -> None:
+    node = writable(bus, target)
+    if not node.has(EDITABLE):
         raise ConflictError(
             f"{target.named()} est en lecture seule : rien n'a été fait.", code="read_only"
         )

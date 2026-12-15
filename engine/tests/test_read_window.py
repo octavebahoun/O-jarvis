@@ -14,9 +14,9 @@ import pytest
 
 from ojarvis.core.errors import NotFoundError, UnavailableError
 from ojarvis.desktop.accessibility import atspi
-from ojarvis.desktop.accessibility.act import WindowRefs
 from ojarvis.desktop.accessibility.atspi import ROOT, Atspi, Node
 from ojarvis.desktop.accessibility.reader import read
+from ojarvis.desktop.accessibility.refs import WindowRefs
 from ojarvis.desktop.accessibility.window import MAX_ELEMENTS, view
 from ojarvis.tools.base import ToolContext
 from ojarvis.tools.windows import ReadWindow, WindowArgs
@@ -161,3 +161,17 @@ def test_a_small_gtk_window_is_not_waited_for() -> None:
     )
     assert len(shown.elements) == 1
     assert waits == []
+
+
+def test_a_window_that_is_still_opening_is_waited_for() -> None:
+    apps = desktop()
+    apps[0].sleeping = {ROOT: 3}  # l'application vient d'être lancée : pas encore de fenêtre
+    waits: list[float] = []
+    conn = FakeConnection(apps)
+    shown = read("documents", {}, own={700}, opener=opener(conn), sleep=waits.append)
+    assert shown.title == "Mes documents"
+    assert waits == [0.5] * 3
+    waits.clear()
+    with pytest.raises(NotFoundError):
+        read("tableur", {}, own={700}, opener=opener(conn), sleep=waits.append)
+    assert len(waits) == 10  # 5 s au plus
