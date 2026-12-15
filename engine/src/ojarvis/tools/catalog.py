@@ -7,7 +7,14 @@ from typing import Any
 
 from ojarvis.browser.session import BrowserSession
 from ojarvis.tools.base import Tool, ToolRegistry
-from ojarvis.tools.browser import BrowserClick, BrowserFill, BrowserOpen, BrowserRead
+from ojarvis.tools.browser import (
+    BrowserClick,
+    BrowserFill,
+    BrowserKey,
+    BrowserOpen,
+    BrowserRead,
+)
+from ojarvis.tools.browser_fields import BrowserCheck, BrowserChoose, BrowserScroll
 from ojarvis.tools.code import ListCapabilities, RunCode
 from ojarvis.tools.files import DeleteFile, ListDirectory, ReadFile, WriteFile
 from ojarvis.tools.web import ReadPage, WebSearch
@@ -22,6 +29,10 @@ def build_registry(browser: BrowserSession, extra: Sequence[Tool[Any]] = ()) -> 
             BrowserRead(browser),
             BrowserClick(browser),
             BrowserFill(browser),
+            BrowserKey(browser),
+            BrowserChoose(browser),
+            BrowserCheck(browser),
+            BrowserScroll(browser),
             ReadFile(),
             ListDirectory(),
             WriteFile(),
