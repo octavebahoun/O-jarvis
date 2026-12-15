@@ -25,6 +25,7 @@ from ojarvis.tools.base import (
     ToolOutput,
 )
 from ojarvis.tools.guards import resolve_user_path, shown
+from ojarvis.tools.pdf_text import PDF_MAGIC, pdf_text
 
 MAX_READ_BYTES = 200_000
 MAX_WRITE_CHARS = 1_000_000
@@ -69,7 +70,9 @@ class PathArgs(ToolArgs):
 
 class ReadFile(Tool[PathArgs]):
     name: ClassVar[str] = "lire_fichier"
-    description: ClassVar[str] = "Lit un fichier texte de ton dossier personnel."
+    description: ClassVar[str] = (
+        "Lit un fichier texte ou un PDF de ton dossier personnel (sans rien exécuter)."
+    )
     Args: ClassVar[type[ToolArgs]] = PathArgs
     level: ClassVar[Level] = Level.LIRE
 
@@ -82,6 +85,11 @@ class ReadFile(Tool[PathArgs]):
         if not await apath.is_file():
             raise NotFoundError(f"Fichier introuvable : {args.chemin}.")
         raw = await apath.read_bytes()
+        if raw.startswith(PDF_MAGIC):  # un PDF (un téléchargement, souvent) : son texte
+            text = await pdf_text(path, MAX_READ_BYTES)
+            return ToolOutput(
+                text, {"chemin": str(path)}, external=True, source=shown(path, ctx.home)
+            )
         if b"\x00" in raw[:8000]:
             raise InvalidInputError("Ce fichier n'est pas un texte lisible.")
         text = raw[:MAX_READ_BYTES].decode("utf-8", "replace")
