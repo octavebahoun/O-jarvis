@@ -35,6 +35,7 @@ Format inspiré de « Keep a Changelog ». Le détail de chaque évolution est d
 - Jarvis ne répond plus « je ne garde pas ton numéro de passeport » quand il le range à part : avant d'écrire, il sait ce que la mémoire fera du message (un secret n'est jamais gardé, une info personnelle est rangée à part).
 - Réglages › Voix ne dit plus « transcription locale utilisée » quand Groq a bien transcrit : seul un vrai relais par Whisper est signalé.
 - Navigateur de Jarvis : révoquer un domaine ne touche plus les autres. Les cookies dont un autre domaine autorisé a encore besoin restent (« .exemple.fr » tant qu'app.exemple.fr est autorisé) ; quand un domaine parent encore autorisé couvre celui qu'on révoque, la confirmation et le journal le disent au lieu de prétendre couper l'accès. « Tout révoquer » commence par les parents.
+- Sans Internet, Réglages se charge de nouveau : l'interface mettait ses demandes au moteur en pause dès que le système se disait hors ligne, alors que le moteur tourne sur la machine.
 
 ### Sécurité
 - Dépendances mises à jour après de nouvelles alertes : react-router 8.5.4 dans l'interface (déni de service, pollution de prototype) ; filelock 4.5.3, opentelemetry-api 1.45.2 et soupsieve 4.1.5 dans le moteur ; cookie 0.18.4, serde_json 1.0.157 et url 2.5.9 dans la coque Tauri.
