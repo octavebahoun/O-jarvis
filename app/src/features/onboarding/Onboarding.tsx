@@ -113,7 +113,7 @@ function ProfileStep() {
     <Step title="Le profil « Tout Meta »" done={meta}>
       <p>
         Chaque modèle appelé est un modèle de Meta, secours compris : Muse Spark, Muse Spark Open,
-        Muse Wonder, Muse Voice Transcribe, SAM 3.1 et les voix MMS.
+        Muse Wonder et SAM 3.1. La voix reste la même dans tous les profils.
       </p>
       {!meta && (
         <Button
@@ -192,28 +192,22 @@ function VoiceStep() {
   const retry = useRetryLocalModels();
   const preferences = usePreferences();
   const update = useUpdatePreferences();
-  const voices = (models.data ?? []).filter((m) => m.key.startsWith("voix_meta"));
-  const ready = voices.length > 0 && voices.every((m) => m.ready);
+  const whisper = (models.data ?? []).find((m) => m.key === "transcription");
+  const ready = whisper?.ready ?? false;
   // La voix coupée ne télécharge rien : la rallumer lance le téléchargement.
   const voiceOff = preferences.data?.voice_enabled === false;
   return (
-    <Step title="La voix de Meta" done={ready}>
+    <Step title="La voix" done={ready}>
       <p>
-        Les voix MMS de Meta, française et anglaise, parlent sur ton PC : environ 230 Mo à
-        télécharger une fois. Le micro sera demandé au premier « /voix ».
+        Whisper t&apos;écoute sur ton PC : environ 490 Mo à télécharger une fois. Edge parle en
+        ligne, sans rien télécharger. Le micro sera demandé au premier « /voix ».
       </p>
-      {voices.length > 0 ? (
-        <ul className={styles.list}>
-          {voices.map((m) => (
-            <li key={m.key}>
-              {m.label} : {m.state}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className={styles.muted}>Les voix de Meta viennent avec O-jarvis Shell.</p>
+      {whisper && (
+        <p className={styles.muted}>
+          {whisper.label} (Whisper) : {whisper.state}
+        </p>
       )}
-      {voices.length > 0 && !ready && (
+      {whisper && !ready && (
         <Button
           size="sm"
           disabled={retry.isPending || update.isPending || preferences.data === undefined}
@@ -222,7 +216,7 @@ function VoiceStep() {
             else retry.mutate();
           }}
         >
-          Télécharger les voix
+          Télécharger Whisper
         </Button>
       )}
     </Step>

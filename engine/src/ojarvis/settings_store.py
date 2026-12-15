@@ -15,6 +15,7 @@ from ojarvis.db.engine import Database
 from ojarvis.db.models import Setting
 from ojarvis.llm.types import TASK_TYPES
 from ojarvis.voice.tts import DEFAULT_CARTESIA_VOICE
+from ojarvis.voice.tts_edge import DEFAULT_EDGE_VOICE
 
 PROVIDERS = ("deepseek", "openrouter", "openai", "anthropic", "meta", "baseten", "ollama")
 DEVICE_NAME = r"^[A-Za-z0-9._:@-]+$"
@@ -29,9 +30,10 @@ class Preferences(BaseModel):
     sphere_quality: Literal["auto", "high", "low"] = "auto"
     #: Modèle imposé par type de tâche, sous la forme « fournisseur/modèle » (absent = auto).
     routing: dict[str, str] = Field(default_factory=dict)
-    #: Profil de modèles. « meta » (par défaut) : rien que des modèles de Meta, secours
-    #: compris (texte, écoute, voix), et aucun modèle d'un autre éditeur, même petit et local.
-    #: « auto » : tous les fournisseurs configurés, avec les modèles locaux.
+    #: Profil de modèles. « meta » (par défaut) : rien que des modèles de Meta pour le texte et
+    #: l'écran, secours compris, et aucun modèle d'un autre éditeur, même petit et local.
+    #: « auto » : tous les fournisseurs configurés, avec les modèles locaux. La voix ne dépend
+    #: pas du profil : elle est la même pour tous.
     model_profile: Literal["auto", "meta"] = "meta"
     #: Profil « Tout Meta » : après ce nombre d'échecs de la même commande (un test toujours
     #: rouge), le tour suivant passe au modèle de relais, plus fort. 0 : relais coupé.
@@ -49,12 +51,17 @@ class Preferences(BaseModel):
     #: caractères strict (pas d'espace, donc pas d'option glissée en plus).
     voice_input_device: str | None = Field(default=None, max_length=200, pattern=DEVICE_NAME)
     voice_output_device: str | None = Field(default=None, max_length=200, pattern=DEVICE_NAME)
-    #: Voix Cartesia (identifiant) ; Piper, local, sert de repli hors ligne.
+    #: Voix qui parle : Edge TTS (en ligne, gratuite, sans clé) ou Cartesia (avec une clé).
+    #: Si elle ne répond pas, Edge puis espeak-ng, la voix du système, prennent le relais.
+    voice_engine: Literal["edge", "cartesia"] = "edge"
+    #: Voix Edge (« fr-FR-YvesNeural »).
+    voice_edge: str = Field(default=DEFAULT_EDGE_VOICE, pattern=r"^[a-z]{2,3}-[A-Z]{2}-\w+Neural$")
+    #: Voix Cartesia (identifiant).
     voice_name: str = Field(default=DEFAULT_CARTESIA_VOICE, pattern=r"^[0-9a-fA-F-]{8,64}$")
-    voice_engine: Literal["auto", "piper"] = "auto"
-    #: Transcription, après « Hey Jarvis » : Groq (Whisper large-v3, français imposé),
-    #: Cartesia Ink-2 en flux, ou Whisper local seulement. Whisper local reste le secours.
-    voice_stt: Literal["groq", "cartesia", "local"] = "groq"
+    #: Transcription, après « Hey Jarvis » : Whisper sur le PC (par défaut : sans clé ni limite),
+    #: Groq (Whisper large-v3, français imposé) ou Cartesia Ink-2 en flux. Whisper sur le PC
+    #: reste le secours.
+    voice_stt: Literal["local", "groq", "cartesia"] = "local"
     wake_sensitivity: Literal["basse", "normale", "haute"] = "normale"
     #: Après une réponse, écouter encore quelques secondes sans mot de réveil.
     voice_follow_up: bool = True
@@ -75,6 +82,17 @@ class Preferences(BaseModel):
     @classmethod
     def _legacy_stt(cls, value: object) -> object:
         return "groq" if value == "auto" else value  # ancienne valeur (avant Groq)
+
+    @field_validator("voice_engine", mode="before")
+    @classmethod
+    def _legacy_engine(cls, value: object) -> object:
+        # Avant le 14/12/2026. « auto » enregistré : Cartesia choisi à la main, on le garde.
+        # « piper » : retiré, Edge le remplace.
+        return (
+            {"auto": "cartesia", "piper": "edge"}.get(value, value)
+            if isinstance(value, str)
+            else value
+        )
 
     @field_validator("routing")
     @classmethod

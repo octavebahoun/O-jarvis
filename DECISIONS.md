@@ -71,6 +71,27 @@
 - **Pipeline découplé du chat** — un service à part, désactivable dans Réglages ; s'il échoue, le reste du moteur continue.
 - **Modèles vocaux téléchargés au premier lancement** (~210 Mo : réveil, Whisper base, voix Piper), à révision figée et vérifiés par SHA-256.
 
+### Voix universelle (décidé avec Octave le 14/12/2026)
+
+Remplace la transcription Groq par défaut, Whisper `base`, le repli Piper et la voix du profil « Tout Meta » (MMS, Muse Voice Transcribe).
+
+- **Même voix dans tous les profils** : « Tout Meta » ne touche plus la voix.
+- **Transcription : Whisper `small` sur le PC, par défaut** — gratuit, sans clé ni limite, hors ligne.
+- **Pourquoi pas Groq par défaut** — l'offre gratuite coupe à 20 phrases par minute (429 après 9 phrases d'affilée).
+- **Mesures** (6 phrases, 64 mots) :
+  - `small` : 1,15 s par phrase, pire 1,46 s, 11 mots faux, +675 Mo ;
+  - `base` : 0,45 s, 19 mots faux, +178 Mo ;
+  - Groq large-v3 : 0,34 s, 6 mots faux.
+- **Groq au choix**, avec sa clé ; bloqué, Whisper prend le relais.
+- **Plus tard, avec Ultron** : peut-être une transcription en ligne offerte aux abonnés.
+- **Synthèse : Edge TTS par défaut** — rien ne calcule sur le PC, dix voix françaises, sans clé.
+- **Premier son Edge** : ~0,7 s (médiane 0,67 s sur 6 essais).
+- **Vie privée** : le texte des réponses part chez Microsoft.
+- **Voix retirée par Edge** → Yves (`fr-FR-YvesNeural`), sans couper la réponse.
+- **Cartesia au choix** ; muet → Edge reprend à la phrase en cours.
+- **espeak-ng en dernier secours**, hors ligne.
+- **Licence** : Piper (GPL-3.0) n'est plus embarqué ; edge-tts est sous LGPL-3.0.
+
 ## Sécurité
 
 - **Clés dans le trousseau (Secret Service via `keyring`)**, jamais renvoyées à l'interface. Seuls les 12 noms du brief sont importés depuis `.env`, plus `GROQ_API_KEY` (transcription, décidée avec Octave le 15/10/2026).

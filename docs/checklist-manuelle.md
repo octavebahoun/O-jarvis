@@ -19,7 +19,8 @@ Ce que je ne peux pas vérifier seul. Coche au fur et à mesure.
 - [x] Dix phrases à ton rythme, à un mètre : « Tu as dit » affiche ce que tu as vraiment dit (transcription Groq). Vérifié par Octave le 15/10 : environ 90 %.
 - [ ] Pendant une longue réponse (« Hey Jarvis, raconte-moi une histoire »), parler par-dessus : Jarvis se tait et écoute (haut-parleurs, sans casque).
 - [ ] Parler pendant une minute d'autre chose, sans dire « Hey Jarvis » : Jarvis ne se réveille pas.
-- [ ] Couper le Wi-Fi puis poser une question : la voix locale (Piper) répond, et une notification le signale si la fenêtre est en arrière-plan.
+- [ ] Couper le Wi-Fi puis poser une question à voix haute : Whisper transcrit quand même, la voix du système (espeak-ng) répond, et une notification le signale si la fenêtre est en arrière-plan.
+- [ ] Réglages → Voix → Transcription « Groq » : la phrase suivante est transcrite plus vite ; vingt phrases d'affilée en moins d'une minute, et Whisper prend le relais sans couper la conversation.
 - [ ] Réglages → Voix : changer de micro, puis de timbre de voix ; la question suivante utilise le nouveau choix.
 - [ ] Fermer l'app : `pactl list short modules | grep echo-cancel` ne renvoie plus rien.
 

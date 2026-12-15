@@ -5,13 +5,15 @@ Le manifeste `corpus.json` décrit chaque fichier (voix, texte, présence du mot
 
     uv run python tools/voice_corpus.py --out ~/.cache/o-jarvis/voice-corpus
 
-Voix utilisées : Piper (local), espeak-ng (local) et Cartesia (si CARTESIA_API_KEY est
-défini dans l'environnement). La clé n'est jamais écrite ni affichée.
+Voix utilisées : Edge TTS (en ligne, sans clé : dix voix françaises de quatre pays),
+espeak-ng (local) et Cartesia (si CARTESIA_API_KEY est défini dans l'environnement). La clé
+n'est jamais écrite ni affichée.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import subprocess
@@ -27,6 +29,9 @@ import httpx
 import numpy as np
 import numpy.typing as npt
 from scipy.signal import resample_poly
+
+from ojarvis.voice.audio import OUTPUT_RATE
+from ojarvis.voice.tts_edge import FRENCH_VOICES, Mp3Decoder
 
 RATE = 16_000
 Pcm = npt.NDArray[np.int16]
@@ -46,15 +51,7 @@ NEGATIVES = [
     "Le train part à huit heures et quart.",
 ]
 
-PIPER_VOICES: list[tuple[str, int | None]] = [
-    ("fr_FR-tom-medium", None),
-    ("fr_FR-siwis-medium", None),
-    ("fr_FR-upmc-medium", 0),
-    ("fr_FR-upmc-medium", 1),
-    ("fr_FR-gilles-low", None),
-    ("fr_FR-mls-medium", 2),
-    ("fr_FR-mls-medium", 7),
-]
+EDGE_VOICES = [voice for voice, _gender in FRENCH_VOICES]
 ESPEAK_VOICES = ["fr", "fr+f3", "fr+m3", "fr-be"]
 ESPEAK_EN_VOICES = [
     ("en-us", "fr"),
@@ -119,22 +116,20 @@ def trim(audio: Pcm, threshold: int = 300) -> Pcm:
     return audio[max(loud[0] - 160, 0) : loud[-1] + 160]
 
 
-def piper_synth(models: Path) -> Callable[[str, str], Pcm]:
-    from piper import PiperVoice, SynthesisConfig  # noqa: PLC0415
+def edge_synth(voice: str, text: str) -> Pcm:
+    """Une voix d'Edge TTS (en ligne, sans clé), ramenée à 16 kHz."""
+    import edge_tts  # noqa: PLC0415
 
-    cache: dict[str, PiperVoice] = {}
+    async def collect() -> bytes:
+        data = bytearray()
+        async for chunk in edge_tts.Communicate(text, voice).stream():
+            if chunk["type"] == "audio":
+                data += chunk.get("data", b"")
+        return bytes(data)
 
-    def synth(voice: str, text: str) -> Pcm:
-        name, _, speaker = voice.partition("#")
-        if name not in cache:
-            cache[name] = PiperVoice.load(models / f"{name}.onnx")
-        model = cache[name]
-        config = SynthesisConfig(speaker_id=int(speaker) if speaker else None)
-        chunks = list(model.synthesize(text, syn_config=config))
-        audio = np.concatenate([c.audio_int16_array for c in chunks])
-        return trim(resample(audio, chunks[0].sample_rate))
-
-    return synth
+    decoder = Mp3Decoder()
+    pcm = decoder.feed(asyncio.run(collect())) + decoder.finish()
+    return trim(resample(np.frombuffer(pcm, dtype=np.int16), OUTPUT_RATE))
 
 
 def espeak_synth(voice: str, text: str) -> Pcm:
@@ -174,8 +169,7 @@ def cartesia_synth(client: httpx.Client, key: str) -> Callable[[str, str, str], 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=Path.home() / ".cache/o-jarvis/voice-corpus")
-    parser.add_argument("--models", type=Path, default=Path.home() / ".cache/o-jarvis/models/piper")
-    parser.add_argument("--engines", default="piper,espeak,cartesia")
+    parser.add_argument("--engines", default="edge,espeak,cartesia")
     args = parser.parse_args()
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -191,18 +185,16 @@ def main() -> None:
         positive = variant != "negatif"
         samples.append(Sample(name, engine, voice, text, question, positive, variant, end))
 
-    if "piper" in engines:
-        synth = piper_synth(args.models)
-        for index, (name, speaker) in enumerate(PIPER_VOICES):
-            voice = name if speaker is None else f"{name}#{speaker}"
+    if "edge" in engines:
+        for index, voice in enumerate(EDGE_VOICES):
             question = QUESTIONS[index % len(QUESTIONS)]
             text = f"Hey Jarvis, {question}"
-            add("piper", voice, synth(voice, text), text=text, question=question, variant="fr")
+            add("edge", voice, edge_synth(voice, text), text=text, question=question, variant="fr")
             negative = NEGATIVES[index % len(NEGATIVES)]
             add(
-                "piper",
+                "edge",
                 voice,
-                synth(voice, negative),
+                edge_synth(voice, negative),
                 text=negative,
                 question="",
                 variant="negatif",

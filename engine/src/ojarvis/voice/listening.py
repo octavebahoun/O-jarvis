@@ -51,10 +51,6 @@ class Listening(VoiceParts):
     """L'écoute : réveil, phrase, coupure (mélangée à `VoicePipeline`)."""
 
     def _wake_step(self, frame: Frame) -> None:
-        if self._wake is None:
-            # Pas de mot de réveil : le détecteur de parole apprend le bruit de la pièce.
-            self._vad.process(frame.pcm)
-            return
         cfg = self.config
         score = self._wake.score(frame.pcm)
         if score >= cfg.wake_threshold:
@@ -90,8 +86,7 @@ class Listening(VoiceParts):
         self._candidate = None
         # Le détecteur garde ~1,5 s d'audio en mémoire : sans remise à zéro, il
         # réentendrait ce même « Hey Jarvis » pendant la réponse et la couperait.
-        if self._wake is not None:
-            self._wake.reset()
+        self._wake.reset()
         self._spawn(
             self._bus.publish("voice.wake", {"score": round(score, 3), "verified": verified})
         )
@@ -226,7 +221,7 @@ class Listening(VoiceParts):
 
     async def _busy_step(self, frame: Frame) -> None:
         cfg = self.config
-        score = self._wake.score(frame.pcm) if self._wake is not None else 0.0
+        score = self._wake.score(frame.pcm)
         if score >= max(cfg.wake_threshold, 0.6):
             await self._cancel_turn(by="mot de réveil")
             self._woke(frame.at, score, verified=False)

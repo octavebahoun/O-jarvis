@@ -19,7 +19,7 @@ for package in (
     "ctranslate2",
     "onnxruntime",
     "openwakeword",
-    "piper",
+    "edge_tts",
     "playwright",
     "jsonschema_specifications",
     "tokenizers",

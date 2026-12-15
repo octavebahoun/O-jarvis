@@ -34,8 +34,8 @@ describe("L'accueil du premier lancement", () => {
           200,
           [
             {
-              key: "voix_meta",
-              label: "Voix de Meta",
+              key: "transcription",
+              label: "Transcription",
               folder: "",
               ready: true,
               state: "prêt",
@@ -59,6 +59,9 @@ describe("L'accueil du premier lancement", () => {
     // La clé Baseten (Muse Spark Open) est proposée, facultative.
     expect(within(step("Tes clés")).getByText(/clé Baseten est facultative/)).toBeInTheDocument();
     expect(within(step("Tout Meta")).getByLabelText("Fait")).toBeInTheDocument();
+    // La voix est la même dans tous les profils : Whisper téléchargé, l'étape est faite.
+    expect(within(step("La voix")).getByLabelText("Fait")).toBeInTheDocument();
+    expect(within(step("La voix")).queryByText(/MMS/)).not.toBeInTheDocument();
     expect(
       await within(step("Chrome")).findByText("Extension branchée sur ce moteur."),
     ).toBeInTheDocument();
@@ -72,7 +75,7 @@ describe("L'accueil du premier lancement", () => {
     expect(calls.some((c) => c.path === "/v1/desktop/pointer/authorize")).toBe(false);
   });
 
-  it("rallume la voix coupée pour télécharger les voix de Meta", async () => {
+  it("rallume la voix coupée pour télécharger Whisper", async () => {
     const user = userEvent.setup();
     const { client, calls } = fakeEngine((method, path, body) => {
       if (path === "/v1/settings" && method === "PATCH") return [200, body];
@@ -83,8 +86,8 @@ describe("L'accueil du premier lancement", () => {
           200,
           [
             {
-              key: "voix_meta",
-              label: "Voix de Meta",
+              key: "transcription",
+              label: "Transcription",
               folder: "",
               ready: false,
               state: "absent",
@@ -96,7 +99,7 @@ describe("L'accueil du premier lancement", () => {
     });
     useOnboarding.setState({ open: true });
     renderScreen(<Onboarding />, { client });
-    const button = await screen.findByRole("button", { name: "Télécharger les voix" });
+    const button = await screen.findByRole("button", { name: "Télécharger Whisper" });
     await waitFor(() => {
       expect(button).toBeEnabled();
     });

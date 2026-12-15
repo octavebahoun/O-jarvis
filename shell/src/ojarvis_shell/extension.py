@@ -9,26 +9,20 @@ services. Il y ajoute :
 - Jarvis dans Chrome : le pont vers l'extension, les outils d'onglet et leur secours visuel ;
 - l'écran : trouver un élément (SAM 3.1 et Muse Spark), cliquer dessus, le partage en direct,
   les extraits filmés ;
-- les modèles de Meta : le profil « Tout Meta », Muse Voice Transcribe, les voix MMS.
+- les modèles de Meta : le profil « Tout Meta ».
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
-import httpx
 from fastapi import APIRouter
 from ojarvis.context.engine import RELEVANCE_FLOOR
 from ojarvis.extension import Added, Lent
-from ojarvis.local_models import LOCAL_MODELS, ModelSet
 from ojarvis.tools.base import Tool
 from ojarvis.tools.code import ListCapabilities
 from ojarvis.tools.screen import LookAtScreen
-from ojarvis.voice.model_sets import META_MODEL_SETS
-from ojarvis.voice.tts import FallbackTTS
-from ojarvis.voice.vad import EnergyVad
 
 from ojarvis_shell.agent.review import CodeReviewer
 from ojarvis_shell.api import routes_chrome, routes_screen
@@ -53,19 +47,6 @@ from ojarvis_shell.tools.tab import tab_tools
 from ojarvis_shell.tools.tab_sight import TabSight, sight_tools
 from ojarvis_shell.tools.tab_step import TabStep
 from ojarvis_shell.tools.terminal import OpenShell
-from ojarvis_shell.voice.stt_meta import MetaTranscriber
-from ojarvis_shell.voice.tts_meta import MMS_EN_FILES, MMS_FILES, EspeakTTS, MmsVoices
-
-# « Tout Meta » : seules les voix de Meta se téléchargent, et Réglages › Modèles locaux les
-# propose à l'import manuel.
-META_MODEL_SETS.update(
-    {"voix_meta": ("mms-tts-fra", MMS_FILES), "voix_meta_en": ("mms-tts-eng", MMS_EN_FILES)}
-)
-_MMS_SETS = (
-    ModelSet("voix_meta", "Voix de Meta (MMS)", "mms-tts-fra", MMS_FILES),
-    ModelSet("voix_meta_en", "Voix anglaise de Meta (MMS)", "mms-tts-eng", MMS_EN_FILES),
-)
-LOCAL_MODELS[-1:-1] = [m for m in _MMS_SETS if m not in LOCAL_MODELS]  # avant la mémoire
 
 
 class ShellState:
@@ -169,21 +150,3 @@ def commands() -> dict[str, Callable[[list[str]], int]]:
     from ojarvis_shell.shell.cli import main as shell  # noqa: PLC0415
 
     return {"shell": shell, "chrome-host": chrome_host}
-
-
-async def meta_voice_parts(
-    models: Path,
-    api_key: Callable[[], str | None],
-    http: httpx.AsyncClient,
-    on_fallback: Callable[[str], None],
-) -> dict[str, Any]:
-    """« Tout Meta » : Muse Voice Transcribe écoute, la voix MMS de Meta parle (sur le PC),
-    espeak-ng en secours. Pas de mot de réveil : le raccourci, le bouton micro ou « /voix »."""
-    mms = MmsVoices(models)
-    await mms.warm_up()
-    return {
-        "wake": None,
-        "vad": EnergyVad(),
-        "stt": MetaTranscriber(api_key, http),
-        "tts": FallbackTTS(mms, EspeakTTS(), on_fallback=on_fallback),
-    }

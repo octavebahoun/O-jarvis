@@ -1,6 +1,6 @@
-"""Synthèse vocale en flux : Cartesia Sonic (en ligne) et Piper (local, repli hors ligne).
-
-Profil « Tout Meta » : MMS, la voix de Meta, et espeak-ng en secours (`tts_meta.py`).
+"""Synthèse vocale en flux : Edge TTS par défaut (`tts_edge.py`, en ligne, sans clé), Cartesia
+Sonic au choix (en ligne, avec une clé), et espeak-ng, la voix du système, en dernier secours,
+même hors ligne (`tts_espeak.py`). Rien ne calcule de voix sur le PC, sauf espeak-ng.
 
 Chaque moteur reçoit les phrases au fil de l'eau et rend l'audio au fil de l'eau :
 Jarvis commence à parler pendant que le modèle écrit encore la suite.
@@ -16,15 +16,10 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 
-import anyio.to_thread
-import numpy as np
-
-from ojarvis.core.downloads import PinnedFile
 from ojarvis.core.logs import get_logger
-from ojarvis.voice.audio import OUTPUT_RATE, resample
+from ojarvis.voice.audio import OUTPUT_RATE
 
 log = get_logger(__name__)
 
@@ -33,24 +28,6 @@ CARTESIA_VERSION = "2026-08-14"
 CARTESIA_MODEL = "sonic-3.6"
 #: « Étienne » : voix masculine française, posée et précise.
 DEFAULT_CARTESIA_VOICE = "c6ccfe32-6bee-484a-a8a2-7a51bee93f99"
-
-PIPER_REVISION = "c10ece1aade47bb51c153c893d14e5bf8e5b7117"
-PIPER_BASE = (
-    f"https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REVISION}/fr/fr_FR/tom/medium"
-)
-PIPER_VOICE = "fr_FR-tom-medium"
-PIPER_FILES: dict[str, PinnedFile] = {
-    f"{PIPER_VOICE}.onnx": PinnedFile(
-        f"{PIPER_BASE}/{PIPER_VOICE}.onnx",
-        "bf65074ccdeeeeaa832e75edb1c0a513c01c9a972bdf085ff8a6e71ea234fd41",
-        63_511_038,
-    ),
-    f"{PIPER_VOICE}.onnx.json": PinnedFile(
-        f"{PIPER_BASE}/{PIPER_VOICE}.onnx.json",
-        "2f7f885ad5a0aad802e3cc24e4f57239febdcb142b4876de5d238094674361cc",
-        4_959,
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -222,60 +199,6 @@ class CartesiaTTS:
                     await self._ws.send(json.dumps({"context_id": context_id, "cancel": True}))
 
 
-# --------------------------------------------------------------------------- Piper
-
-
-class PiperTTS:
-    """Voix locale (fr_FR « tom »), phrase par phrase, dans un fil séparé."""
-
-    name = "piper"
-
-    def __init__(self, folder: Path, *, voice: str = PIPER_VOICE) -> None:
-        self._model_path = folder / f"{voice}.onnx"
-        self._voice: Any = None
-        self._lock = asyncio.Lock()
-
-    @property
-    def available(self) -> bool:
-        return self._model_path.is_file()
-
-    def _load(self) -> Any:
-        if self._voice is None:
-            from piper import PiperVoice  # noqa: PLC0415
-
-            self._voice = PiperVoice.load(self._model_path)
-        return self._voice
-
-    async def warm_up(self) -> None:
-        async with self._lock:
-            await anyio.to_thread.run_sync(self._load)
-
-    async def close(self) -> None:
-        return None
-
-    def _synthesize(self, text: str) -> tuple[bytes, int]:
-        voice = self._load()
-        chunks = list(voice.synthesize(text))
-        if not chunks:
-            return b"", OUTPUT_RATE
-        audio = np.concatenate([c.audio_int16_array for c in chunks])
-        rate = int(chunks[0].sample_rate)
-        return resample(audio, rate, OUTPUT_RATE).tobytes(), OUTPUT_RATE
-
-    async def stream(self, sentences: AsyncIterator[str]) -> AsyncGenerator[AudioChunk]:
-        async for sentence in sentences:
-            async with self._lock:
-                pcm, rate = await anyio.to_thread.run_sync(self._synthesize, sentence)
-            if pcm:
-                yield AudioChunk(pcm, rate)
-
-
-# --------------------------------------------------------------------------- MMS (Meta)
-
-
-# --------------------------------------------------------------------------- espeak-ng
-
-
 # --------------------------------------------------------------------------- repli
 
 
@@ -302,75 +225,72 @@ class _Replay:
 
 
 class FallbackTTS:
-    """Cartesia (ou MMS) d'abord ; Piper (ou espeak-ng) prend le relais si le premier échoue,
-    même en cours de réponse.
+    """Les moteurs dans l'ordre : le premier disponible parle ; s'il échoue, même en cours de
+    réponse, le suivant reprend à la phrase en cours.
 
-    Après un échec, le premier est mis de côté pendant `cooldown_s` : les réponses suivantes
-    partent directement sur le secours, sans attendre un nouvel échec.
+    `first` nomme le moteur choisi dans Réglages : ceux d'avant dans la liste sont sautés.
+    Après un échec, un moteur est mis de côté pendant `cooldown_s` : les réponses suivantes
+    partent directement sur le suivant, sans attendre un nouvel échec.
     """
 
     name = "auto"
 
     def __init__(
         self,
-        primary: Synthesizer,
-        secondary: Synthesizer,
-        *,
+        *engines: Synthesizer,
         cooldown_s: float = 60.0,
-        on_fallback: Callable[[str], None] | None = None,
-        prefer_secondary: Callable[[], bool] = lambda: False,
+        on_fallback: Callable[[str, str], None] | None = None,
+        first: Callable[[], str | None] = lambda: None,
     ) -> None:
-        self.primary = primary
-        self.secondary = secondary
+        self.engines = engines
         self._cooldown_s = cooldown_s
-        self._degraded_until = 0.0
+        self._degraded_until: dict[str, float] = {}
         self._on_fallback = on_fallback
-        self._prefer_secondary = prefer_secondary
+        self._first = first
         self.last_engine: str | None = None
 
     @property
     def available(self) -> bool:
-        return self.primary.available or self.secondary.available
+        return any(engine.available for engine in self.engines)
 
-    def _use_primary(self) -> bool:
-        return (
-            not self._prefer_secondary()
-            and self.primary.available
-            and time.monotonic() >= self._degraded_until
-        )
+    def chain(self) -> list[Synthesizer]:
+        """Les moteurs à essayer pour la prochaine réponse, dans l'ordre."""
+        engines = list(self.engines)
+        names = [engine.name for engine in engines]
+        first = self._first()
+        if first in names:
+            engines = engines[names.index(first) :]
+        ready = [engine for engine in engines if engine.available]
+        now = time.monotonic()
+        rested = [e for e in ready if now >= self._degraded_until.get(e.name, 0.0)]
+        # Tous mis de côté : le dernier disponible (la voix du système) parle quand même.
+        return rested or ready[-1:] or engines[-1:]
 
     async def warm_up(self) -> None:
-        if self._use_primary():
-            await self.primary.warm_up()
-        else:
-            await self.secondary.warm_up()
+        await self.chain()[0].warm_up()
 
     async def close(self) -> None:
-        await self.primary.close()
-        await self.secondary.close()
+        for engine in self.engines:
+            await engine.close()
 
     async def stream(self, sentences: AsyncIterator[str]) -> AsyncGenerator[AudioChunk]:
         replay = _Replay(sentences)
-        start_index = 0
-        if self._use_primary():
-            self.last_engine = self.primary.name
-            sent = 0
+        chain = self.chain()
+        start = 0
+        for position, engine in enumerate(chain):
+            self.last_engine = engine.name
             try:
-                async with contextlib.aclosing(self.primary.stream(replay.live())) as chunks:
+                async with contextlib.aclosing(engine.stream(replay.from_index(start))) as chunks:
                     async for chunk in chunks:
                         yield chunk
                 return
             except TTSError as error:
-                self._degraded_until = time.monotonic() + self._cooldown_s
-                log.warning("tts_fallback", engine=self.primary.name, error=str(error))
+                if position == len(chain) - 1:
+                    raise
+                self._degraded_until[engine.name] = time.monotonic() + self._cooldown_s
+                log.warning("tts_fallback", engine=engine.name, error=str(error))
                 if self._on_fallback is not None:
-                    self._on_fallback(str(error))
-                # Déjà parlé : on reprend à la phrase en cours ; sinon tout depuis le début.
-                sent = max(len(replay.seen) - 1, 0) if error.spoken else 0
-            start_index = sent
-        self.last_engine = self.secondary.name
-        async with contextlib.aclosing(
-            self.secondary.stream(replay.from_index(start_index))
-        ) as chunks:
-            async for chunk in chunks:
-                yield chunk
+                    self._on_fallback(str(error), chain[position + 1].name)
+                # Déjà parlé : on reprend à la phrase en cours ; sinon là où ce moteur a commencé.
+                if error.spoken:
+                    start = max(len(replay.seen) - 1, start)

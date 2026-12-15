@@ -187,9 +187,9 @@ def _cause(exc: Exception) -> str:
 
 
 def _device_prefs(prefs: Preferences) -> dict[str, Any]:
-    """Ce qui oblige à relancer la voix : les périphériques, et le profil (autres modèles)."""
+    """Ce qui oblige à relancer la voix : les périphériques. Le profil de modèles n'y est pas :
+    la voix est la même en « Automatique » et en « Tout Meta »."""
     return {
         "input": prefs.voice_input_device,
         "output": prefs.voice_output_device,
-        "profile": prefs.model_profile,
     }

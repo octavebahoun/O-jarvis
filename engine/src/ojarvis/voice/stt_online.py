@@ -1,5 +1,6 @@
-"""La transcription en ligne : Cartesia (en flux), Groq (Whisper large-v3, par phrase) et
-Muse Voice Transcribe (Meta, par phrase, seul moteur du profil « Tout Meta »).
+"""La transcription en ligne, au choix dans Réglages : Groq (Whisper large-v3, par phrase) et
+Cartesia (en flux). Whisper sur le PC (`stt.py`) reste la transcription par défaut et le
+secours : l'offre gratuite de Groq coupe au-delà de 20 phrases par minute.
 """
 
 from __future__ import annotations

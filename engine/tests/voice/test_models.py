@@ -1,7 +1,7 @@
 """Vrais modèles locaux sur de l'audio de synthèse (espeak-ng).
 
 Ignorés si les modèles ne sont pas encore téléchargés sur la machine ou si espeak-ng
-manque. Le corpus complet (Piper, espeak-ng, Cartesia) se mesure avec tools/voice_bench.py.
+manque. Le corpus complet (Edge TTS, espeak-ng, Cartesia) se mesure avec tools/voice_bench.py.
 """
 
 from __future__ import annotations
@@ -15,13 +15,13 @@ import numpy as np
 import pytest
 
 from ojarvis.voice.audio import FRAME_SAMPLES, Pcm, read_wav
-from ojarvis.voice.stt import WHISPER_FILES, WhisperTranscriber
+from ojarvis.voice.stt import WHISPER_FILES, WHISPER_FOLDER, WhisperTranscriber
 from ojarvis.voice.vad import SileroVad
 from ojarvis.voice.wake import WAKE_FILES, OpenWakeWord, mentions_jarvis
 
 MODELS = Path.home() / ".cache" / "o-jarvis" / "models"
 WAKE_DIR = MODELS / "openwakeword"
-WHISPER_DIR = MODELS / "faster-whisper-base"
+WHISPER_DIR = MODELS / WHISPER_FOLDER
 
 ESPEAK = shutil.which("espeak-ng")
 needs_espeak = pytest.mark.skipif(ESPEAK is None, reason="espeak-ng absent")

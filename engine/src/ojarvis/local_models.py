@@ -18,8 +18,7 @@ import anyio
 
 from ojarvis.core.downloads import ChecksumError, PinnedFile, files_present
 from ojarvis.memory.embeddings import GEMMA_FILES, GEMMA_FOLDER
-from ojarvis.voice.stt import WHISPER_FILES
-from ojarvis.voice.tts import PIPER_FILES
+from ojarvis.voice.stt import WHISPER_FILES, WHISPER_FOLDER
 from ojarvis.voice.wake import WAKE_FILES
 
 
@@ -32,11 +31,9 @@ class ModelSet:
 
 
 #: Les clés des modèles vocaux sont celles de `VoiceService.status.models`.
-#: Les voix de Meta (MMS) s'y ajoutent avec O-jarvis Shell.
 LOCAL_MODELS: list[ModelSet] = [
     ModelSet("reveil", "Mot de réveil", "openwakeword", WAKE_FILES),
-    ModelSet("transcription", "Transcription", "faster-whisper-base", WHISPER_FILES),
-    ModelSet("voix_locale", "Voix locale", "piper", PIPER_FILES),
+    ModelSet("transcription", "Transcription", WHISPER_FOLDER, WHISPER_FILES),
     ModelSet("memoire", "Mémoire", GEMMA_FOLDER, GEMMA_FILES),
 ]
 

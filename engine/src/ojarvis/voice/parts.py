@@ -34,7 +34,7 @@ class VoiceParts:
     _clock: Callable[[], float]
     _source: AudioSource
     _sink: AudioSink
-    _wake: WakeDetector | None
+    _wake: WakeDetector
     _vad: SpeechDetector
     _stt: Transcriber
     _tts: Synthesizer

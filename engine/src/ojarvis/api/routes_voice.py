@@ -53,6 +53,12 @@ async def voices(services: ServicesDep) -> list[dict[str, Any]]:
         raise UpstreamError("Liste des voix Cartesia indisponible.", code="cartesia_error") from exc
 
 
+@router.get("/voices/edge")
+async def edge_voices(services: ServicesDep) -> list[dict[str, str]]:
+    """Voix françaises d'Edge (la liste connue si Microsoft ne répond pas)."""
+    return await services.voice.edge_voices()
+
+
 class DictateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
