@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from ojarvis.conversations.bibliotheque import Bibliotheque
@@ -93,6 +93,26 @@ class ConversationStore:
         await self.index.ensure()
         await self.requests.ensure()
         await self.phrases.ensure()
+        await self.settle_unfinished()
+
+    async def settle_unfinished(self) -> int:
+        """Au démarrage, aucune réponse n'est en cours. Celles restées « streaming » (moteur
+        arrêté net pendant un tour) deviennent « interrupted », avec ce qui avait été écrit :
+        sinon l'app afficherait « Jarvis réfléchit… » pour toujours."""
+
+        def settle(session: Session) -> int:
+            result = session.execute(
+                update(ChatMessage)
+                .where(ChatMessage.status == "streaming")
+                .values(status="interrupted")
+                .execution_options(synchronize_session=False)
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
+
+        settled = await self._db.run(settle)
+        if settled:
+            log.info("unfinished_replies_settled", count=settled)
+        return settled
 
     async def create(self, channel: str = "app", title: str = DEFAULT_TITLE) -> ConversationRecord:
         now = utc_now()
