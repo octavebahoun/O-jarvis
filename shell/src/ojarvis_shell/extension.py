@@ -38,7 +38,6 @@ from ojarvis_shell.desktop.locate import Locator, ScreenMarks
 from ojarvis_shell.desktop.pointer import PortalPointer
 from ojarvis_shell.desktop.sam import SamClient
 from ojarvis_shell.desktop.screencast import ScreenShare, live_or_capture
-from ojarvis_shell.llm import meta_profile  # noqa: F401 - le profil « Tout Meta » s'inscrit
 from ojarvis_shell.shell.machine import MachineCard
 from ojarvis_shell.shell.servers import BackgroundSessions
 from ojarvis_shell.shell.signatures import talks_to_network as _talks_to_network

@@ -1,1 +1,0 @@
-"""Le profil « Tout Meta »."""

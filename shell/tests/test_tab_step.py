@@ -15,7 +15,6 @@ from ojarvis.llm.structured import TOOL_NAME
 from ojarvis.llm.types import LLMRequest, ToolCall
 from ojarvis.tools.base import Level
 
-import ojarvis_shell.llm.meta_profile  # noqa: F401 - « Tout Meta »
 from ojarvis_shell.chrome.bridge import ChromeBridge, TabAction, TabResult
 from ojarvis_shell.tools import tab_step
 from ojarvis_shell.tools.tab import TabActionError

@@ -154,7 +154,7 @@ class ModelRouter:
             provider, model = override.split("/", 1)
             default_thinking = any(r.thinking for r in self.policy.get(task, ()))
             candidates.append(Route(provider, model, thinking=default_thinking))
-        # Un profil inconnu (« Tout Meta » sans O-jarvis Shell) vaut « Automatique ».
+        # Un profil inconnu (réglage abîmé) vaut « Automatique » ; « Tout Meta » est toujours là.
         profile = self._profile() if self._profile() in PROFILES else "auto"
         meta_only = profile == "meta"
         candidates.extend(PROFILES.get(profile, {}).get(task, ()))
