@@ -24,11 +24,13 @@ from urllib.parse import urlsplit
 
 import anyio.to_thread
 
+from ojarvis.browser.gestures import check, choose
 from ojarvis.browser.live import LiveView
 from ojarvis.browser.login import _LoginWindow, install_chromium
 from ojarvis.browser.page import (
     _LINKS_SCRIPT,
     _PROTECTED_FIELD_JS,
+    _SCREEN_TEXT_JS,
     _TABLES_SCRIPT,
     _TEXT_FIELD_JS,
     MAX_LINKS,
@@ -222,17 +224,27 @@ class BrowserSession:
 
     # ------------------------------------------------------------------ lecture
 
-    async def _view(self, page: Any) -> PageView:
+    async def _view(self, page: Any, *, screen: bool = False) -> PageView:
+        """La page lue : son texte depuis le haut, ou (`screen`, après un défilement) celui de
+        l'écran et des deux suivants, avec la position dans la page."""
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("domcontentloaded", timeout=ACTION_TIMEOUT_MS)
         title = await page.title()
-        # innerText : le texte affiché seulement (un texte masqué en CSS n'y entre pas).
-        text = await page.locator("body").inner_text(timeout=ACTION_TIMEOUT_MS)
-        text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        if len(text) > MAX_TEXT:
-            text = text[:MAX_TEXT] + "\n[…page tronquée]"
+        position = ""
+        if screen:
+            seen = await page.evaluate(_SCREEN_TEXT_JS, MAX_TEXT)
+            text = seen["text"]
+            position = (
+                "bas de la page atteint" if seen["end"] else f"{seen['percent']} % de la page"
+            )
+        else:
+            # innerText : le texte affiché seulement (un texte masqué en CSS n'y entre pas).
+            text = await page.locator("body").inner_text(timeout=ACTION_TIMEOUT_MS)
+            text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+            if len(text) > MAX_TEXT:
+                text = text[:MAX_TEXT] + "\n[…page tronquée : fais-la défiler pour la suite]"
         elements = await self._refs.capture(page)
-        return PageView(title, page.url, text, list(elements), self._page_identity)
+        return PageView(title, page.url, text, list(elements), self._page_identity, position)
 
     async def goto(self, url: str) -> PageView:
         target = await check_public_url(url, allowed_hosts=self._allowed_hosts)
@@ -304,6 +316,44 @@ class BrowserSession:
             else:
                 await page.keyboard.press(key)
             return await self._after_action(before)
+
+    async def choose(self, target: str, value: str, ref: int | None = None) -> PageView:
+        """Choisit une option d'une liste déroulante (désignée par son nom, ou son numéro)."""
+        async with self._lock:
+            page = self._require_page()
+            element = await self._element(page, target, ref)
+            await self._watch()
+            before = await _signature(page)
+            await choose(element, value)
+            return await self._after_action(before)
+
+    async def check(self, target: str, checked: bool, ref: int | None = None) -> PageView:
+        """Coche ou décoche une case, ou choisit un bouton radio."""
+        async with self._lock:
+            page = self._require_page()
+            element = await self._element(page, target, ref)
+            await self._watch()
+            before = await _signature(page)
+            await check(element, checked)
+            return await self._after_action(before)
+
+    async def scroll(self, down: bool) -> PageView:
+        """Fait défiler d'un écran ; une page qui charge la suite au défilement a le temps de
+        l'ajouter. Le texte rendu est celui de l'écran où l'on arrive."""
+        async with self._lock:
+            page = self._require_page()
+            await self._watch()
+            before = await _signature(page)
+            await page.evaluate(
+                "(d) => window.scrollBy({top: d * window.innerHeight * 0.9})", 1 if down else -1
+            )
+            await _settle(page, before=before)
+            return await self._view(page, screen=True)
+
+    async def _element(self, page: Any, target: str, ref: int | None) -> Any:
+        if ref is not None:
+            return await self._refs.find(page, ref, target)
+        return await _field_by_name(page, target)
 
     async def _after_action(self, before: str | None) -> PageView:
         """Après un geste : la page qui se charge, puis celle qui se dessine, puis sa lecture."""

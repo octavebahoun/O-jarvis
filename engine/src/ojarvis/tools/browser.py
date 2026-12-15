@@ -16,7 +16,7 @@ from ojarvis.browser.session import BrowserSession
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
 
 
-def _output(view: PageView, extra: str = "") -> ToolOutput:
+def page_output(view: PageView, extra: str = "") -> ToolOutput:
     text = view.render() + (f"\n\n{extra}" if extra else "")
     return ToolOutput(
         text,
@@ -54,7 +54,7 @@ class BrowserOpen(Tool[OpenArgs]):
 
     async def run(self, args: OpenArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
-        return _output(await self._session.goto(args.url))
+        return page_output(await self._session.goto(args.url))
 
 
 class ReadArgs(ToolArgs):
@@ -84,21 +84,21 @@ class BrowserRead(Tool[ReadArgs]):
         if args.quoi == "liens":
             view, links = await self._session.links()
             lines = [f"- {link['text']} → {link['href']}" for link in links]
-            return _output(view, "Liens :\n" + ("\n".join(lines) or "(aucun)"))
+            return page_output(view, "Liens :\n" + ("\n".join(lines) or "(aucun)"))
         if args.quoi == "tableaux":
             view, tables = await self._session.tables()
             blocks = ["\n".join(" | ".join(row) for row in table) for table in tables if table]
-            return _output(view, "Tableaux :\n" + ("\n\n".join(blocks) or "(aucun)"))
-        return _output(await self._session.current())
+            return page_output(view, "Tableaux :\n" + ("\n\n".join(blocks) or "(aucun)"))
+        return page_output(await self._session.current())
 
 
-_NUMBER = (
+NUMBER_HELP = (
     "Son numéro [n] dans la dernière lecture de la page : à donner quand deux éléments "
     "portent le même nom. Le nom est alors revérifié avant d'agir."
 )
 
 
-def _which(name: str, number: int | None) -> str:
+def which(name: str, number: int | None) -> str:
     return f"« {name} »" + (f" (n° {number})" if number is not None else "")
 
 
@@ -108,7 +108,7 @@ class ClickArgs(ToolArgs):
         max_length=200,
         description="Nom visible du bouton ou du lien, tel qu'il apparaît dans la page.",
     )
-    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=_NUMBER)
+    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=NUMBER_HELP)
 
 
 class BrowserClick(Tool[ClickArgs]):
@@ -121,11 +121,11 @@ class BrowserClick(Tool[ClickArgs]):
         self._session = session
 
     def describe(self, args: ClickArgs) -> str:
-        return f"Cliquer sur {_which(args.element, args.numero)} dans la page ouverte"
+        return f"Cliquer sur {which(args.element, args.numero)} dans la page ouverte"
 
     async def run(self, args: ClickArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
-        return _output(await self._session.click(args.element, args.numero))
+        return page_output(await self._session.click(args.element, args.numero))
 
 
 class FillArgs(ToolArgs):
@@ -133,7 +133,7 @@ class FillArgs(ToolArgs):
         min_length=1, max_length=200, description="Nom visible du champ (libellé ou indication)."
     )
     valeur: str = Field(max_length=5000, description="Texte à écrire dans le champ.")
-    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=_NUMBER)
+    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=NUMBER_HELP)
 
 
 class BrowserFill(Tool[FillArgs]):
@@ -150,12 +150,12 @@ class BrowserFill(Tool[FillArgs]):
 
     def describe(self, args: FillArgs) -> str:
         value = args.valeur if len(args.valeur) <= 80 else args.valeur[:77] + "…"
-        return f"Écrire « {value} » dans le champ {_which(args.champ, args.numero)}"
+        return f"Écrire « {value} » dans le champ {which(args.champ, args.numero)}"
 
     async def run(self, args: FillArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
         view = await self._session.fill(args.champ, args.valeur, args.numero)
-        return _output(view, f"Champ « {args.champ} » rempli.")
+        return page_output(view, f"Champ « {args.champ} » rempli.")
 
 
 #: Les touches permises, par leur nom en français : pas de raccourci libre (Ctrl+…).
@@ -208,7 +208,7 @@ class KeyArgs(ToolArgs):
         max_length=200,
         description="Nom de l'élément où appuyer (sinon : là où est le curseur de la page).",
     )
-    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=_NUMBER)
+    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=NUMBER_HELP)
 
     @model_validator(mode="after")
     def _number_with_name(self) -> Self:
@@ -235,10 +235,10 @@ class BrowserKey(Tool[KeyArgs]):
         return Level.LIRE if args.touche in MOVING_KEYS else Level.AGIR
 
     def describe(self, args: KeyArgs) -> str:
-        where = f" sur {_which(args.element, args.numero)}" if args.element else ""
+        where = f" sur {which(args.element, args.numero)}" if args.element else ""
         return f"Appuyer sur {args.touche}{where} dans la page ouverte"
 
     async def run(self, args: KeyArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
         view = await self._session.press(KEYS[args.touche], args.element, args.numero)
-        return _output(view, f"Touche {args.touche} appuyée.")
+        return page_output(view, f"Touche {args.touche} appuyée.")
