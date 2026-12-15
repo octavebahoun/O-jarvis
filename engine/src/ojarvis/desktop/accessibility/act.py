@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import replace
 
 from ojarvis.core.errors import ConflictError, NotFoundError, UpstreamError
 from ojarvis.desktop.accessibility.atspi import ROOT, App, Atspi, Call, Node, connect
@@ -29,6 +30,7 @@ from ojarvis.desktop.accessibility.window import (
     fold,
     kind_of,
     label_of,
+    view,
 )
 
 ACTION = "org.a11y.atspi.Action"
@@ -203,14 +205,44 @@ def _text(bus: Atspi, target: Target) -> str:
 SETTLE_S = 0.4
 
 
+#: Un geste : sur le bus, vers la cible (peut-être retrouvée, voir `relocate`).
+Gesture = Callable[[Atspi, Target], None]
+
+
+def relocate(bus: Atspi, target: Target) -> Target:
+    """Retrouve un élément recréé (un menu GTK qui se rouvre recrée ses entrées) : même
+    type, même nom, même fenêtre. Un seul candidat, sinon rien n'est fait. (Idée d'Octave,
+    PR #104.)"""
+    window = bus.node(target.bus, target.window)
+    if window is None or not window.has(SHOWING):
+        raise NotFoundError(f"La fenêtre « {target.title} » s'est fermée.", code="window_gone")
+    app = App(target.bus, target.app, None)
+    fresh = view(target.app, target.bus, window, bus.tree(app, window))
+    same = [
+        e for e in fresh.elements if e.kind == target.kind and fold(e.label) == fold(target.label)
+    ]
+    if len(same) != 1:
+        twins = " et plusieurs éléments lui ressemblent" if same else ""
+        raise NotFoundError(
+            f"{target.named()} n'est plus dans la fenêtre{twins} : relis-la. Rien n'a été fait.",
+            code="element_gone",
+        )
+    return replace(target, path=same[0].path, inner=same[0].inner)
+
+
 def perform(
-    gesture: Callable[[Atspi], None],
+    gesture: Gesture,
     target: Target,
     opener: Callable[[], AbstractContextManager[Atspi]] = connect,
 ) -> WindowView | None:
     """Fait le geste, puis relit la fenêtre ; None si elle s'est fermée."""
     with opener() as bus:
-        gesture(bus)
+        try:
+            gesture(bus, target)
+        except NotFoundError as gone:
+            if gone.code != "element_gone":
+                raise
+            gesture(bus, relocate(bus, target))  # revérifiée par le geste lui-même
         time.sleep(SETTLE_S)
         window = bus.node(target.bus, target.window)
         if window is None or not window.has(SHOWING):

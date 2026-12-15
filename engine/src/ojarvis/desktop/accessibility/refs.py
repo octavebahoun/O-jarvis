@@ -5,10 +5,25 @@ le nom seul est cherché dans la fenêtre relue après l'étape d'avant.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from ojarvis.core.errors import ConflictError, NotFoundError
 from ojarvis.desktop.accessibility.window import Element, WindowView, fold
+
+#: Ce qui engage ou détruit : niveau 3 (double confirmation), comme dans Chrome. La liste
+#: vient de la PR #104 d'Octave.
+RISKY = re.compile(
+    r"pa(?:y|yer|iement)|achet|achat|command|checkout|\bbuy|order|purchase|abonn|subscri"
+    r"|supprim|effac|delete|remove|résili|virement|transf|mot de passe|password|carte|card"
+    r"|cvv|cvc|iban|bancaire|formater|vider la corbeille|empty trash",
+    re.IGNORECASE,
+)
+
+
+def risky(*texts: str) -> bool:
+    return any(RISKY.search(text) for text in texts)
+
 
 #: Ce qu'écrire peut viser (un mot de passe est visé, puis refusé avec la raison).
 FIELDS = frozenset({"champ", "mot de passe"})
@@ -44,6 +59,14 @@ class WindowRefs:
     @property
     def view(self) -> WindowView | None:
         return self._view
+
+    def label_of(self, ref: int | None, label: str, *, field: bool = False) -> str:
+        """Le nom de l'élément visé, tel que lu (vide si la cible n'est pas trouvée) : pour
+        décider du niveau avant ta validation, sans rien lever."""
+        try:
+            return self.target(ref, label, field=field).label
+        except (NotFoundError, ConflictError):
+            return ""
 
     def target(self, ref: int | None, label: str, *, field: bool = False) -> Target:
         """L'élément n° `ref` s'il porte bien ce nom ; sans numéro, celui qui porte ce nom

@@ -18,7 +18,7 @@ from ojarvis.desktop.accessibility import act
 from ojarvis.desktop.accessibility.atspi import ROOT
 from ojarvis.desktop.accessibility.reader import read
 from ojarvis.desktop.accessibility.refs import WindowRefs
-from ojarvis.tools.base import ToolContext
+from ojarvis.tools.base import Level, ToolContext
 from ojarvis.tools.windows import ClickArgs, ClickWindow, WriteArgs, WriteWindow
 from tests.fake_atspi import MULTI_LINE, READ_ONLY, SHOWN, FakeApp, Obj, desktop, opener
 from tests.fake_atspi import FakeConnection as Conn
@@ -272,3 +272,51 @@ async def test_a_gtk4_field_is_typed_once_jarvis_has_brought_its_window_in_front
     with pytest.raises(ConflictError) as document:
         await w.write.run(args, CTX)
     assert document.value.code == "would_erase"
+
+
+async def test_an_element_recreated_by_the_app_is_found_again() -> None:
+    # Un menu GTK qui se rouvre recrée ses entrées : l'ancien objet n'existe plus, un nouveau
+    # porte le même nom. Jarvis le retrouve (un seul candidat) et clique dessus. (PR #104)
+    apps = desktop()
+    w = Window(apps)
+    objects = w.objects
+    objects["/back2"] = objects.pop("/back")
+    objects["/bar"].children[objects["/bar"].children.index("/back")] = "/back2"
+    await w.click.run(ClickArgs(numero=1, element="Retour"), CTX)
+    assert objects["/back2"].done == ["Click"]
+
+
+async def test_a_recreated_element_with_a_twin_is_not_guessed() -> None:
+    apps = desktop()
+    w = Window(apps)
+    objects = w.objects
+    back = objects.pop("/back")
+    objects["/b1"] = back
+    objects["/b2"] = Obj(43, "Retour", SHOWN, actions=["Click"])
+    bar = objects["/bar"].children
+    bar[bar.index("/back")] = "/b1"
+    bar.append("/b2")
+    with pytest.raises(NotFoundError) as twins:
+        await w.click.run(ClickArgs(numero=1, element="Retour"), CTX)
+    assert twins.value.code == "element_gone"
+    assert "plusieurs éléments lui ressemblent" in twins.value.message
+    assert back.done == []
+    assert objects["/b2"].done == []
+
+
+def test_paying_deleting_or_a_card_number_ask_for_a_double_confirmation() -> None:
+    apps = desktop()
+    apps[0].objects["/trash"] = Obj(43, "Supprimer le fichier", SHOWN, actions=["Click"])
+    apps[0].objects["/bar"].children.append("/trash")
+    w = Window(apps)
+    assert w.click.level_for(ClickArgs(element="Retour")) is Level.AGIR
+    assert w.click.level_for(ClickArgs(element="Supprimer")) is Level.DETRUIRE
+    # Le nom lu compte, pas seulement celui que le modèle donne.
+    view = w.refs.view
+    assert view is not None
+    trash = next(e for e in view.elements if e.label == "Supprimer le fichier")
+    assert w.click.level_for(ClickArgs(numero=trash.ref, element="le fichier")) is Level.DETRUIRE
+    plain = WriteArgs(champ="Rechercher", texte="png")
+    assert w.write.level_for(plain) is Level.AGIR
+    card = WriteArgs(champ="Rechercher", texte="ma carte 4970 1012")
+    assert w.write.level_for(card) is Level.DETRUIRE

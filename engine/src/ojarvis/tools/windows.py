@@ -22,7 +22,7 @@ from ojarvis.core.errors import ConflictError
 from ojarvis.desktop.accessibility import act
 from ojarvis.desktop.accessibility.atspi import Atspi, connect
 from ojarvis.desktop.accessibility.reader import read
-from ojarvis.desktop.accessibility.refs import Target, WindowRefs
+from ojarvis.desktop.accessibility.refs import Target, WindowRefs, risky
 from ojarvis.desktop.accessibility.window import MAX_ELEMENTS, WindowView, clip
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
 
@@ -151,7 +151,7 @@ class WindowGesture[A: ToolArgs](Tool[A]):
         with self._opener() as bus:
             return step(bus, target)
 
-    async def _do(self, gesture: Callable[[Atspi], None], target: Target, done: str) -> ToolOutput:
+    async def _do(self, gesture: act.Gesture, target: Target, done: str) -> ToolOutput:
         view = await anyio.to_thread.run_sync(act.perform, gesture, target, self._opener)
         self._refs.remember(view)
         if view is None:
@@ -167,13 +167,18 @@ class ClickWindow(WindowGesture[ClickArgs]):
     )
     Args: ClassVar[type[ToolArgs]] = ClickArgs
 
+    def level_for(self, args: ClickArgs) -> Level:
+        """Supprimer, payer, s'abonner… : niveau 3, double confirmation."""
+        seen = self._refs.label_of(args.numero, args.element)
+        return Level.DETRUIRE if risky(args.element, seen) else Level.AGIR
+
     def describe(self, args: ClickArgs) -> str:
         return f"Cliquer sur « {args.element} »{numbered(args.numero)}{self._where()}"
 
     async def run(self, args: ClickArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
         target = self._refs.target(args.numero, args.element)
-        gesture = partial(act.click, target=target)
+        gesture: act.Gesture = act.click
         return await self._do(gesture, target, f"Clic sur {target.named()}.")
 
 
@@ -194,6 +199,11 @@ class WriteWindow(WindowGesture[WriteArgs]):
         #: Posé par O-jarvis Shell quand il est là : sans lui, pas d'écriture au clavier.
         self.typist = typist
 
+    def level_for(self, args: WriteArgs) -> Level:
+        """Un numéro de carte, un IBAN, un champ « mot de passe »… : niveau 3."""
+        seen = self._refs.label_of(args.numero, args.champ, field=True)
+        return Level.DETRUIRE if risky(args.champ, seen, args.texte) else Level.AGIR
+
     def describe(self, args: WriteArgs) -> str:
         how = "à la suite de" if args.ajouter else "en remplaçant le texte de"
         shown = f"« {clip(args.texte, 60)} »" if args.texte else "rien (vider)"
@@ -205,7 +215,7 @@ class WriteWindow(WindowGesture[WriteArgs]):
         target = self._refs.target(args.numero, args.champ, field=True)
         keyboard = await anyio.to_thread.run_sync(self._on_bus, act.by_keyboard, target)
         if not keyboard:
-            gesture = partial(act.write, target=target, text=args.texte, append=args.ajouter)
+            gesture = partial(act.write, text=args.texte, append=args.ajouter)
             return await self._do(gesture, target, f"Texte écrit dans {target.named()}.")
         if self.typist is None:
             raise ConflictError(
@@ -240,6 +250,6 @@ class WriteWindow(WindowGesture[WriteArgs]):
         )
 
 
-def _nothing(bus: Atspi) -> None:
+def _nothing(bus: Atspi, target: Target) -> None:
     """Le geste est déjà fait (au clavier) : il ne reste qu'à relire la fenêtre."""
-    del bus
+    del bus, target
