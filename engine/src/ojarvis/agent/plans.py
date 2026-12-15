@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.orm import Session
 
 from ojarvis.core.clock import utc_now
@@ -271,6 +271,22 @@ class PlanStore:
                 row.decided_at = now
 
         await self._db.run(write)
+
+    async def decide(self, plan_id: str, status: PlanStatus) -> bool:
+        """Ta décision sur un plan proposé, en une seule écriture : elle ne compte que si le plan
+        attend encore. Deux décisions simultanées (double clic, l'app et Telegram) : une seule
+        passe, l'autre reçoit `False`."""
+        now = utc_now()
+
+        def write(session: Session) -> bool:
+            result = session.execute(
+                update(Plan)
+                .where(Plan.id == plan_id, Plan.status == "proposed")
+                .values(status=status, updated_at=now, decided_at=now)
+            )
+            return isinstance(result, CursorResult) and result.rowcount == 1
+
+        return await self._db.run(write)
 
     async def set_step(
         self,

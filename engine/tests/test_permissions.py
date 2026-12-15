@@ -260,3 +260,85 @@ async def test_stop_lets_the_running_step_finish_and_launches_no_other(
     assert "plan.arrete" in await actions(journal)
     with pytest.raises(ConflictError):
         await executor.stop(record.id)  # fini : plus rien à arrêter
+
+
+def _executor(store: PlanStore, gate: PermissionGate, journal: AuditJournal) -> PlanExecutor:
+    return PlanExecutor(
+        plans=store,
+        gate=gate,
+        journal=journal,
+        router=cast(Any, None),
+        conversations=cast(Any, None),
+        bus=EventBus(),
+    )
+
+
+async def _one_step_plan(store: PlanStore, target: str) -> str:
+    record = await store.create(
+        PlanIn(
+            titre="Payer", etapes=[StepIn(outil="agir", arguments={"cible": target}, pourquoi="x")]
+        ),
+        conversation_id=None,
+        request="r",
+        tainted=False,
+    )
+    return record.id
+
+
+async def test_a_plan_approved_twice_at_once_runs_once(
+    setup: Any, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Double clic, ou l'app et Telegram en même temps : l'action ne part qu'une fois.
+    gate, journal, _, act, _ = setup
+    store = PlanStore(db, gate)
+    executor = _executor(store, gate, journal)
+
+    async def synthesize(_plan: Any, _parts: list[str]) -> str:
+        return "Payé."
+
+    monkeypatch.setattr(executor, "_synthesize", synthesize)
+    plan_id = await _one_step_plan(store, "paiement")
+    results = await asyncio.gather(
+        executor.approve(plan_id), executor.approve(plan_id), return_exceptions=True
+    )
+    assert sorted(type(r).__name__ for r in results) == ["ConflictError", "PlanRecord"]
+    await asyncio.gather(*executor._running.values())
+    assert act.calls == [("paiement", "")]
+    # Valider et refuser en même temps : une seule décision compte.
+    other = await _one_step_plan(store, "virement")
+    decisions = await asyncio.gather(
+        executor.refuse(other), executor.approve(other), return_exceptions=True
+    )
+    assert sum(isinstance(d, ConflictError) for d in decisions) == 1
+    await asyncio.gather(*executor._running.values())
+    status = (await store.get(other)).status
+    assert (status, act.calls.count(("virement", ""))) in {("refused", 0), ("done", 1)}
+
+
+async def test_a_plan_whose_end_breaks_is_not_left_running(
+    setup: Any, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate, journal, _, _, _ = setup
+    store = PlanStore(db, gate)
+    executor = _executor(store, gate, journal)
+    finished: list[dict[str, Any]] = []
+
+    async def collect(event: Any) -> None:
+        finished.append(event.payload)
+
+    executor._bus.subscribe("plan.finished", collect)
+
+    async def synthesize(_plan: Any, _parts: list[str]) -> str:
+        raise RuntimeError("panne imprévue")
+
+    monkeypatch.setattr(executor, "_synthesize", synthesize)
+    plan_id = await _one_step_plan(store, "panier")
+    await executor.approve(plan_id)
+    await asyncio.gather(*executor._running.values())
+    after = await store.get(plan_id)
+    assert after.status == "failed"
+    assert [s.status for s in after.steps] == ["done"]  # l'étape a bien eu lieu
+    assert "erreur inattendue" in (after.result or "")
+    await executor._bus.drain()
+    assert finished
+    assert finished[0]["status"] == "failed"
