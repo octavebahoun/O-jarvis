@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ojarvis.core.errors import UnavailableError
 
 from ojarvis_shell.desktop.field_keys import FieldTypist
 from ojarvis_shell.desktop.pointer import (
     CONTROL,
     END,
+    RETURN,
+    SUPER,
+    Check,
     Chord,
     Key,
     KeyStep,
+    Pause,
     Stream,
     Text,
     _Remote,
@@ -24,11 +29,25 @@ from tests.test_bring_window import portal
 
 
 class Steps:
+    """Le clavier : rejoue les vérifications comme le portail (fausse : rien de plus)."""
+
     def __init__(self) -> None:
         self.steps: list[KeyStep] = []
 
     async def keys(self, steps: Sequence[KeyStep]) -> None:
-        self.steps += steps
+        for step in steps:
+            if isinstance(step, Check) and not await step.passed():
+                raise UnavailableError(step.failure)
+            self.steps.append(step)
+
+
+def overview(*answers: bool) -> Callable[[], Awaitable[bool]]:
+    left = list(answers)
+
+    async def active() -> bool:
+        return left.pop(0)
+
+    return active
 
 
 async def test_replace_selects_everything_first_and_never_presses_enter() -> None:
@@ -60,3 +79,23 @@ async def test_the_portal_session_plays_chords(
     pointer, remote = portal(tmp_path, monkeypatch)
     await pointer.keys([Chord(CONTROL, keysym("a")), Text("ok")])
     assert remote.taps == [CONTROL << 32 | 97, ord("o"), ord("k")]
+
+
+async def test_the_app_is_brought_forward_through_the_activities_overview() -> None:
+    keyboard = Steps()
+    await FieldTypist(keyboard, overview(False, True)).bring_forward("Fichiers")
+    typed = [s for s in keyboard.steps if not isinstance(s, (Pause, Check))]
+    assert typed == [Key(SUPER), Text("Fichiers"), Key(RETURN)]
+
+
+async def test_an_open_overview_is_not_closed_by_super() -> None:
+    keyboard = Steps()
+    await FieldTypist(keyboard, overview(True, True)).bring_forward("Fichiers")
+    assert Key(SUPER) not in keyboard.steps
+
+
+async def test_nothing_is_typed_when_the_overview_does_not_open() -> None:
+    keyboard = Steps()
+    with pytest.raises(UnavailableError, match="vue des activités"):
+        await FieldTypist(keyboard, overview(False, False)).bring_forward("Fichiers")
+    assert Text("Fichiers") not in keyboard.steps

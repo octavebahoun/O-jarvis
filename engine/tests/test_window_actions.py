@@ -29,11 +29,21 @@ CTX = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, hom
 @pytest.fixture(autouse=True)
 def no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(act, "SETTLE_S", 0)
+    monkeypatch.setattr("ojarvis.tools.windows.FRONT_EVERY_S", 0)
 
 
 class FakeTypist:
+    """Le clavier du bureau ; ramener une application met `front` devant (s'il y en a un)."""
+
     def __init__(self) -> None:
         self.typed: list[tuple[str, bool]] = []
+        self.brought: list[str] = []
+        self.front: Obj | None = None
+
+    async def bring_forward(self, application: str) -> None:
+        self.brought.append(application)
+        if self.front is not None:
+            self.front.states |= 1 << 1
 
     async def type_text(self, text: str, *, replace: bool) -> None:
         self.typed.append((text, replace))
@@ -235,18 +245,21 @@ async def test_a_name_that_fits_several_elements_or_none_is_refused() -> None:
     assert "« Rechercher »" in none.value.message  # les champs qu'il y a
 
 
-async def test_a_gtk4_field_is_typed_on_the_keyboard_only_when_its_window_is_in_front() -> None:
+async def test_a_gtk4_field_is_typed_once_jarvis_has_brought_its_window_in_front() -> None:
     apps = desktop()
     apps[0].objects["/search"].keyboard_only = True
     w = Window(apps)
     args = WriteArgs(champ="Rechercher", texte="png")
+    # La fenêtre n'est pas devant, et la ramener n'y met pas la bonne : rien n'est tapé.
     with pytest.raises(ConflictError) as behind:
         await w.write.run(args, CTX)
     assert behind.value.code == "window_not_in_front"
-    assert "ramener_fenetre" in behind.value.message
+    assert w.typist.brought == ["files-app"]
     assert w.typist.typed == []
-    w.objects["/w"].states = SHOWN | (1 << 1)  # devant
+    # Ramenée, elle est devant : le texte est tapé.
+    w.typist.front = w.objects["/w"]
     out = await w.write.run(args, CTX)
+    assert w.typist.brought == ["files-app", "files-app"]
     assert w.typist.typed == [("png", True)]
     assert out.text.startswith("Texte tapé au clavier dans « Rechercher » (n° 3)")
     await w.write.run(WriteArgs(champ="Rechercher", texte=" 2025", ajouter=True), CTX)

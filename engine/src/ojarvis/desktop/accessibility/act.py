@@ -144,8 +144,7 @@ def writable(bus: Atspi, target: Target) -> Node:
 
 def by_keyboard(bus: Atspi, target: Target) -> bool:
     """Vrai si le champ ne s'écrit qu'au clavier : GTK 4 ne publie pas l'écriture
-    (`EditableText`) de ses champs d'une ligne. Le clavier écrit dans la fenêtre qui est
-    devant : celle du champ doit l'être, sinon les lettres partiraient ailleurs."""
+    (`EditableText`) de ses champs d'une ligne."""
     node = writable(bus, target)
     try:
         interfaces = bus.one(Call(target.bus, target.path, ACCESSIBLE, "GetInterfaces"))[0]
@@ -159,15 +158,13 @@ def by_keyboard(bus: Atspi, target: Target) -> bool:
             "Jarvis n'y tape pas (il pourrait tout remplacer). Rien n'a été tapé.",
             code="would_erase",
         )
-    window = bus.node(target.bus, target.window)
-    if window is None or not window.has(ACTIVE):
-        raise ConflictError(
-            f"{target.named()} ne s'écrit qu'au clavier, et la fenêtre « {target.title} » "
-            "n'est pas devant : ramène-la d'abord (ramener_fenetre), sinon les lettres "
-            "partiraient ailleurs. Rien n'a été tapé.",
-            code="window_not_in_front",
-        )
     return True
+
+
+def in_front(bus: Atspi, target: Target) -> bool:
+    """La fenêtre du champ est-elle devant (celle qui reçoit le clavier) ?"""
+    window = bus.node(target.bus, target.window)
+    return window is not None and window.has(ACTIVE)
 
 
 def write(bus: Atspi, target: Target, text: str, *, append: bool) -> None:

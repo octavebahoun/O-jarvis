@@ -116,8 +116,15 @@ class WriteArgs(ToolArgs):
     )
 
 
+#: Après l'avoir ramenée, la fenêtre est attendue devant 3 s au plus.
+FRONT_POLLS = 10
+FRONT_EVERY_S = 0.3
+
+
 class Typist(Protocol):
     """Le clavier du bureau (le portail de GNOME, prêté par O-jarvis Shell)."""
+
+    async def bring_forward(self, application: str) -> None: ...
 
     async def type_text(self, text: str, *, replace: bool) -> None: ...
 
@@ -175,8 +182,8 @@ class WriteWindow(WindowGesture[WriteArgs]):
     description: ClassVar[str] = (
         "Écrit dans un champ d'une fenêtre lue par lire_fenetre, désigné par son numéro et "
         "son nom, ou par son nom seul (vide : le seul champ) ; remplace son texte, ou "
-        "l'ajoute à la suite. Un champ GTK 4 d'une ligne s'écrit au clavier : sa fenêtre doit "
-        "être devant (ramener_fenetre). Jamais dans un mot de passe ni un terminal."
+        "l'ajoute à la suite. Un champ GTK 4 d'une ligne s'écrit au clavier : Jarvis amène "
+        "sa fenêtre devant d'abord. Jamais dans un mot de passe ni un terminal."
     )
     Args: ClassVar[type[ToolArgs]] = WriteArgs
 
@@ -206,12 +213,30 @@ class WriteWindow(WindowGesture[WriteArgs]):
                 "(O-jarvis Shell) n'est pas là. Rien n'a été tapé.",
                 code="keyboard_unavailable",
             )
+        await self._bring_forward(self.typist, target)
         await self.typist.type_text(args.texte, replace=not args.ajouter)
         return await self._do(
             _nothing,
             target,
             f"Texte tapé au clavier dans {target.named()} : GTK ne le laisse pas relire, "
             "vérifie-le dans la fenêtre ci-dessous.",
+        )
+
+    async def _bring_forward(self, typist: Typist, target: Target) -> None:
+        """Le clavier écrit dans la fenêtre qui est devant : Jarvis y amène celle du champ
+        (la vue des activités, comme toi), puis vérifie qu'elle y est avant de taper."""
+        if await anyio.to_thread.run_sync(self._on_bus, act.in_front, target):
+            return
+        await typist.bring_forward(target.app)
+        for _ in range(FRONT_POLLS):
+            if await anyio.to_thread.run_sync(self._on_bus, act.in_front, target):
+                return
+            await anyio.sleep(FRONT_EVERY_S)
+        raise ConflictError(
+            f"Jarvis a ramené « {target.app} », mais la fenêtre « {target.title} » n'est pas "
+            "devant (une autre fenêtre de l'application ?) : les lettres partiraient ailleurs. "
+            "Rien n'a été tapé.",
+            code="window_not_in_front",
         )
 
 
