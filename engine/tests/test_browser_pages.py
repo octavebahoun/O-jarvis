@@ -8,7 +8,7 @@ import threading
 from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, get_args
 
 import httpx
 import pytest
@@ -16,8 +16,16 @@ import pytest
 from ojarvis.browser.session import BrowserSession
 from ojarvis.browser.vault import CookieVault
 from ojarvis.core.errors import ConflictError, InvalidInputError, NotFoundError
-from ojarvis.tools.base import Level, ToolContext
-from ojarvis.tools.browser import BrowserClick, BrowserFill, BrowserOpen, BrowserRead
+from ojarvis.tools.base import InvalidToolArgumentsError, Level, ToolContext
+from ojarvis.tools.browser import (
+    KEYS,
+    BrowserClick,
+    BrowserFill,
+    BrowserKey,
+    BrowserOpen,
+    BrowserRead,
+    Key,
+)
 
 
 class Site(BaseHTTPRequestHandler):
@@ -57,6 +65,13 @@ class Site(BaseHTTPRequestHandler):
                 "</button></div><div>Thé noir <button id=noir "
                 "onclick=\"etat.innerText='Ajouté : thé noir'\">Ajouter</button></div>"
                 "<label>Note <input name=note></label>"
+            ),
+            # Une recherche sans bouton : seule la touche Entrée l'envoie.
+            "/sans-bouton": (
+                "<title>Recherche</title><input aria-label=Recherche id=q "
+                "onkeydown=\"if (event.key === 'Enter') location = '/trouve?q=' + q.value\">"
+                "<dialog open id=d onkeydown=\"if (event.key === 'Escape') d.close()\">"
+                "<p>Accepter les cookies ?</p></dialog>"
             ),
             "/app": (
                 "<title>Accueil</title><nav><a href='/blog'>Blog</a> <a href='/aide'>Aide</a>"
@@ -171,6 +186,43 @@ async def test_numbered_elements_tell_twins_apart_and_are_checked_before_acting(
     session._page = await session._contexts[False].new_page()
     with pytest.raises(NotFoundError, match="ne valent plus"):
         await session.click("Blog", ref=1)
+
+
+async def test_enter_sends_a_search_that_has_no_button(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    ctx = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, home=Path("/"))
+    key = BrowserKey(session)
+    view = await session.goto(f"http://127.0.0.1:{site}/sans-bouton")
+    search = next(e["ref"] for e in view.elements if e["label"] == "Recherche")
+    await session.fill("Recherche", "thé blanc", ref=search)
+    enter = key.parse({"touche": "Entrée", "element": "Recherche", "numero": search})
+    assert key.level_for(enter) == Level.AGIR  # Entrée envoie : à valider
+    assert (
+        key.describe(enter)
+        == f"Appuyer sur Entrée sur « Recherche » (n° {search}) dans la page ouverte"
+    )
+    sent = await key.run(enter, ctx)
+    assert sent.data["url"].endswith("/trouve?q=th%C3%A9%20blanc")
+    assert "Touche Entrée appuyée." in sent.text
+
+
+async def test_escape_closes_a_window_and_keys_are_a_closed_list(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    key = BrowserKey(session)
+    await session.goto(f"http://127.0.0.1:{site}/sans-bouton")
+    await session._page.focus("#d")
+    escape = key.parse({"touche": "Échap"})
+    assert key.level_for(escape) == Level.LIRE  # se déplacer ou fermer n'agit pas
+    assert key.describe(escape) == "Appuyer sur Échap dans la page ouverte"
+    view = await session.press(KEYS[escape.touche])
+    assert "Accepter les cookies" not in view.text
+    assert set(get_args(Key)) == set(KEYS)
+    with pytest.raises(InvalidToolArgumentsError):
+        key.parse({"touche": "Ctrl+W"})  # pas de raccourci libre
+    with pytest.raises(InvalidToolArgumentsError, match="nom et son numéro"):
+        key.parse({"touche": "Entrée", "element": "Recherche"})
+    with pytest.raises(InvalidToolArgumentsError, match="nom et son numéro"):
+        key.parse({"touche": "Entrée", "numero": 1})
 
 
 async def test_a_redirect_to_a_private_address_is_blocked(browser: Any, site: int) -> None:
