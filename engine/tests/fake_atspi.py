@@ -55,6 +55,9 @@ class FakeApp:
     name: str
     pid: int
     objects: dict[str, Obj]
+    toolkit: str = "GTK"
+    #: Objet → nombre de lectures de ses enfants qui reviennent vides (un arbre qui dort).
+    sleeping: dict[str, int] = field(default_factory=dict)
 
     def parent_of(self, path: str) -> str:
         return next(
@@ -155,25 +158,9 @@ class FakeConnection:
         self, msg: Message, app: FakeApp, path: str, obj: Obj
     ) -> tuple[str, tuple[Any, ...]]:
         member = msg.header.fields[HeaderFields.member]
-        if member == "Get" and msg.body[1] == "Parent":
-            return "v", (("(so)", (app.bus, app.parent_of(path))),)
-        if member == "DoAction":
-            obj.done.append((obj.actions or [])[msg.body[0]])
-            if obj.closes:
-                app.objects[obj.closes].states = 0
-            return "b", (True,)
-        if member == "InsertText":
-            at, text, _length = msg.body
-            if not obj.stubborn:
-                obj.text = obj.text[:at] + text + obj.text[at:]
-            return "b", (True,)
-        if member == "SetTextContents":
-            if not obj.stubborn:
-                obj.text = msg.body[0]
-            return "b", (True,)
-        if member == "GetText":
-            start, end = msg.body
-            return "s", (obj.text[start:] if end < 0 else obj.text[start:end],)
+        special = changed(msg, member, app, obj) or looked_up(msg, member, app, path)
+        if special is not None:
+            return special
         props = {"Name": ("s", obj.name), "Description": ("s", obj.description)}
         replies: dict[str, tuple[str, tuple[Any, ...]]] = {
             "GetChildren": ("a(so)", ([(app.bus, c) for c in obj.children],)),
@@ -184,6 +171,40 @@ class FakeConnection:
             "GetActions": ("a(sss)", ([(a, a, "") for a in obj.actions or []],)),
         }
         return replies[member]
+
+
+Reply = tuple[str, tuple[Any, ...]]
+
+
+def changed(msg: Message, member: str, app: FakeApp, obj: Obj) -> Reply | None:
+    """Les méthodes qui changent l'objet : un clic (qui peut fermer une fenêtre), un texte."""
+    if member == "DoAction":
+        obj.done.append((obj.actions or [])[msg.body[0]])
+        if obj.closes:
+            app.objects[obj.closes].states = 0
+        return "b", (True,)
+    if member == "InsertText" and not obj.stubborn:
+        at, text, _length = msg.body
+        obj.text = obj.text[:at] + text + obj.text[at:]
+    elif member == "SetTextContents" and not obj.stubborn:
+        obj.text = msg.body[0]
+    return ("b", (True,)) if member in ("InsertText", "SetTextContents") else None
+
+
+def looked_up(msg: Message, member: str, app: FakeApp, path: str) -> Reply | None:
+    """Les lectures qui dépendent de l'application : parent, toolkit, arbre qui dort, texte."""
+    obj = app.objects[path]
+    if member == "Get" and msg.body[1] == "Parent":
+        return "v", (("(so)", (app.bus, app.parent_of(path))),)
+    if member == "Get" and msg.body[1] == "ToolkitName":
+        return "v", (("s", app.toolkit),)
+    if member == "GetChildren" and app.sleeping.get(path, 0) > 0:
+        app.sleeping[path] -= 1
+        return "a(so)", ([],)
+    if member == "GetText":
+        start, end = msg.body
+        return "s", (obj.text[start:] if end < 0 else obj.text[start:end],)
+    return None
 
 
 def opener(conn: FakeConnection) -> Any:

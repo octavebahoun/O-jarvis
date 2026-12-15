@@ -20,7 +20,7 @@ from ojarvis.desktop.accessibility.reader import read
 from ojarvis.desktop.accessibility.window import MAX_ELEMENTS, view
 from ojarvis.tools.base import ToolContext
 from ojarvis.tools.windows import ReadWindow, WindowArgs
-from tests.fake_atspi import SHOWN, FakeConnection, desktop, opener
+from tests.fake_atspi import SHOWN, FakeConnection, Obj, desktop, opener
 
 
 def test_the_window_lists_what_is_shown_numbered_with_its_state() -> None:
@@ -126,3 +126,38 @@ async def test_the_tool_marks_the_window_as_data() -> None:
     assert out.external is True
     assert out.source == "fenêtre « Mes documents »"
     assert out.data == {"application": "Fichiers", "fenetre": "Mes documents", "elements": 6}
+
+
+def test_chrome_and_electron_are_woken_by_reading_and_waited_for() -> None:
+    apps = desktop()
+    apps[0].toolkit = "Chromium"
+    apps[0].sleeping = {"/w": 3}  # trois lectures vides, puis l'arbre se remplit
+    for n in range(8):  # assez d'éléments pour une fenêtre éveillée
+        apps[0].objects[f"/b{n}"] = Obj(43, f"Onglet {n}", SHOWN)
+        apps[0].objects["/bar"].children.append(f"/b{n}")
+    waits: list[float] = []
+    shown = read(
+        "documents", {}, own={700}, opener=opener(FakeConnection(apps)), sleep=waits.append
+    )
+    assert len(shown.elements) == 14
+    assert shown.hint == ""
+    assert waits == [0.5] * 4  # vide, vide, plein, plein : stable
+
+    apps = desktop()
+    apps[0].toolkit = "Chromium"
+    apps[0].sleeping = {"/w": 100}
+    waits.clear()
+    mute = read("documents", {}, own={700}, opener=opener(FakeConnection(apps)), sleep=waits.append)
+    assert len(waits) == 16  # 8 s au plus
+    assert "après 8 s d'attente" in mute.render()
+    assert "relancer_lisible" in mute.hint
+    assert "regarder_ecran" in mute.hint
+
+
+def test_a_small_gtk_window_is_not_waited_for() -> None:
+    waits: list[float] = []
+    shown = read(
+        "terminal", {}, own={700}, opener=opener(FakeConnection(desktop())), sleep=waits.append
+    )
+    assert len(shown.elements) == 1
+    assert waits == []

@@ -41,6 +41,8 @@ def test_os_control_is_off_by_default_and_gated(client: TestClient, services: Se
     assert catalog["ouvrir_application"]["os_control"] is True
     assert catalog["lire_fenetre"]["level"] == 1
     assert catalog["lire_fenetre"]["os_control"] is True
+    assert catalog["relancer_lisible"]["level"] == 2
+    assert catalog["relancer_lisible"]["os_control"] is True
 
 
 def test_changing_the_os_permission_is_written_to_the_journal(client: TestClient) -> None:

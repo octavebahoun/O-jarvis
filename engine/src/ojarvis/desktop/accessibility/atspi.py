@@ -18,6 +18,7 @@ from typing import Any
 from ojarvis.core.errors import UnavailableError
 
 ACCESSIBLE = "org.a11y.atspi.Accessible"
+APPLICATION_IFACE = "org.a11y.atspi.Application"
 TEXT = "org.a11y.atspi.Text"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 REGISTRY = "org.a11y.atspi.Registry"
@@ -59,6 +60,8 @@ class App:
     bus: str
     name: str
     pid: int | None
+    #: « GTK », « Qt », « Chromium » (Chrome et les applis Electron), « Gecko » (Firefox)…
+    toolkit: str = ""
 
 
 @dataclass(frozen=True)
@@ -140,11 +143,24 @@ class Atspi:
                 for bus, _path in apps
             ]
         )
+        toolkits = self.many(
+            [
+                Call(bus, path, PROPERTIES, "Get", "ss", (APPLICATION_IFACE, "ToolkitName"))
+                for bus, path in apps
+            ]
+        )
         out = []
-        for (bus, _path), name, pid in zip(apps, names, pids, strict=True):
+        for (bus, _path), name, pid, kit in zip(apps, names, pids, toolkits, strict=True):
             if isinstance(name, Exception):
                 continue  # une application partie entre-temps
-            out.append(App(bus, str(name[0][1]), None if isinstance(pid, Exception) else pid[0]))
+            out.append(
+                App(
+                    bus,
+                    str(name[0][1]),
+                    None if isinstance(pid, Exception) else pid[0],
+                    "" if isinstance(kit, Exception) else str(kit[0][1]),
+                )
+            )
         return out
 
     def _read(self, bus: str, todo: list[tuple[str, str, int]]) -> list[Node]:

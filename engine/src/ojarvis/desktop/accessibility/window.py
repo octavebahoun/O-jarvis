@@ -58,6 +58,11 @@ TEXT_ROLES = frozenset({29, 54, 73, 83, 116})
 #: Champs dont la valeur est lue (jamais un mot de passe).
 FIELD_KINDS = frozenset({"champ"})
 UNNAMED = "sans nom"
+MUTE = (
+    "Rien de lisible : cette application ne publie pas son arbre d'accessibilité. Propose "
+    "de la relancer avec l'accessibilité (relancer_lisible, avec validation) ; si c'est "
+    "déjà fait, ou pour un jeu ou un dessin, regarde l'écran (regarder_ecran)."
+)
 MAX_ELEMENTS = 150
 MAX_TEXTS = 40
 MAX_LABEL = 80
@@ -99,6 +104,8 @@ class WindowView:
     elements: list[Element] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     truncated: bool = False
+    #: Ce que Jarvis peut faire quand la fenêtre ne dit rien (relancer, regarder l'écran).
+    hint: str = ""
 
     def render(self) -> str:
         lines = [f"Fenêtre « {self.title} » ({self.app})"]
@@ -108,12 +115,10 @@ class WindowView:
             lines.append(f"(liste coupée à {MAX_ELEMENTS} éléments)")
         if self.texts:
             lines += ["", "Textes :", *(f"- {t}" for t in self.texts)]
-        if not self.elements and not self.texts:
-            lines += [
-                "",
-                "Rien de lisible : cette application ne publie pas son arbre d'accessibilité "
-                "(Chrome, Firefox et les applis Electron le cachent par défaut).",
-            ]
+        if self.hint:
+            lines += ["", self.hint]
+        elif not self.elements and not self.texts:
+            lines += ["", MUTE]
         return "\n".join(lines)
 
 

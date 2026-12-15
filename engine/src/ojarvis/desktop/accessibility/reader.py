@@ -8,6 +8,7 @@ niveau sont lues seules d'abord ; l'arbre entier, seulement pour celle qui est c
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -30,6 +31,14 @@ from ojarvis.desktop.accessibility.window import (
 IGNORED = frozenset({"gnome-shell", "mutter-x11-frames"})
 MAX_FIELDS = 20
 MAX_VALUE = 200
+#: Chrome, les applis Electron et Firefox n'activent leur arbre qu'à la première question
+#: d'un lecteur d'écran, et le remplissent en quelques secondes : on relit, en attendant.
+LAZY = frozenset({"chromium", "gecko"})
+#: En dessous, une fenêtre de ces toolkits dort encore (ses seuls boutons de fenêtre).
+WAKE_MIN = 10
+WAKE_EVERY_S = 0.5
+WAKE_MAX_S = 8.0
+WAKE_POLLS = 16
 
 
 class Bus(Protocol):
@@ -39,6 +48,10 @@ class Bus(Protocol):
     def top(self, app: App) -> list[Node]: ...
     def tree(self, app: App, window: Node) -> list[Node]: ...
     def text(self, bus: str, path: str, limit: int) -> str: ...
+    def node(self, bus: str, path: str) -> Node | None: ...
+
+
+Sleep = Callable[[float], None]
 
 
 @dataclass(frozen=True)
@@ -89,12 +102,41 @@ def read(
     *,
     own: set[int] | None = None,
     opener: Callable[[], AbstractContextManager[Bus]] = connect,
+    sleep: Sleep = time.sleep,
 ) -> WindowView:
     """La fenêtre `query` (vide : celle au premier plan), avec la valeur de ses champs."""
     mine = own if own is not None else {os.getpid(), os.getppid()}
     with opener() as bus:
         chosen = choose(list(candidates(bus, names, mine)), query)
-        return full(bus, chosen.app, chosen.label, chosen.window)
+        shown = full(bus, chosen.app, chosen.label, chosen.window)
+        if chosen.app.toolkit.casefold() in LAZY and len(shown.elements) < WAKE_MIN:
+            shown = wake(bus, chosen, shown, sleep)
+        return shown
+
+
+def wake(bus: Bus, chosen: Candidate, shown: WindowView, sleep: Sleep) -> WindowView:
+    """Relit la fenêtre toutes les demi-secondes jusqu'à ce qu'elle se remplisse et ne
+    bouge plus (8 s au plus, lectures comprises) ; restée vide, elle dit quoi faire."""
+    deadline = time.monotonic() + WAKE_MAX_S
+    for _ in range(WAKE_POLLS):
+        if time.monotonic() >= deadline:
+            break  # le plafond compte aussi le temps des lectures
+        sleep(WAKE_EVERY_S)
+        window = bus.node(chosen.app.bus, chosen.window.path)
+        if window is None:
+            break  # fermée entre-temps : on rend ce qu'on a
+        again = full(bus, chosen.app, chosen.label, window)
+        if len(again.elements) >= WAKE_MIN and len(again.elements) == len(shown.elements):
+            return again
+        shown = again
+    if len(shown.elements) < WAKE_MIN:
+        shown.hint = (
+            f"Presque rien de lisible après {WAKE_MAX_S:.0f} s d'attente : "
+            f"{chosen.label} n'a pas réveillé son arbre d'accessibilité. Propose de la relancer "
+            "avec l'accessibilité (relancer_lisible, avec validation) ; si c'est déjà fait, "
+            "regarde l'écran (regarder_ecran)."
+        )
+    return shown
 
 
 def full(bus: Bus, app: App, label: str, window: Node) -> WindowView:
