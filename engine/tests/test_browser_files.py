@@ -13,6 +13,7 @@ from typing import Any, ClassVar, cast
 import anyio
 import httpx
 import pytest
+from playwright._impl._errors import TargetClosedError
 
 from ojarvis.browser import files
 from ojarvis.browser.files import download_dir, free_path, kind_of, safe_name, size_text
@@ -171,10 +172,11 @@ async def test_a_button_and_a_file_address_download_too(
 async def gone(download: Any) -> bool:
     """Le téléchargement ne laisse rien : annulé, ou son fichier effacé."""
     try:
-        path = await download.path()
-    except Exception as exc:
-        return "canceled" in str(exc)
-    return not await anyio.Path(path).exists()
+        if await download.failure():  # annulé
+            return True
+        return not await anyio.Path(await download.path()).exists()
+    except TargetClosedError:  # effacé : Playwright ne le connaît plus
+        return True
 
 
 async def test_a_page_cannot_download_on_its_own(browser: Any, site: str) -> None:

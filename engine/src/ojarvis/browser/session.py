@@ -177,7 +177,8 @@ class BrowserSession:
         """Un téléchargement que tu n'as pas validé (une page qui en lance un seule) : annulé."""
         if not self._expecting:
             with contextlib.suppress(Exception):
-                await download.cancel()  # un petit fichier a pu finir : on l'efface
+                await download.cancel()
+            with contextlib.suppress(Exception):  # un petit fichier a pu finir : on l'efface
                 await download.delete()
 
     async def change_vault[T](self, change: Callable[[], T]) -> T:
