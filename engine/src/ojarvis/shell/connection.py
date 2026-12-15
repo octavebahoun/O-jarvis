@@ -260,7 +260,10 @@ class EngineLink:
 
 class _Rejoining(httpx.BaseTransport):
     """Une connexion refusée : la requête n'est jamais arrivée. Elle repart une fois, vers le
-    moteur qui tourne maintenant."""
+    moteur qui tourne maintenant. Le client garde l'adresse du moteur rejoint à son ouverture :
+    après une relance, chaque requête vers l'ancien port repart vers le moteur courant (sans
+    le rechercher, il est connu) ; seul un échec vers le moteur courant fait chercher le
+    suivant."""
 
     def __init__(self, link: EngineLink) -> None:
         self._link = link
@@ -270,10 +273,10 @@ class _Rejoining(httpx.BaseTransport):
         try:
             return self._inner.handle_request(request)
         except httpx.ConnectError:
-            gone = self._link.info
-            if gone is None or request.url.port != gone.port:
+            current = self._link.info
+            if current is None:
                 raise
-            info = self._link.rejoin(gone)
+            info = self._link.rejoin(current) if request.url.port == current.port else current
             headers = httpx.Headers(request.headers)
             headers["Authorization"] = f"Bearer {info.token}"
             headers["Host"] = f"127.0.0.1:{info.port}"

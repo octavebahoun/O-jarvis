@@ -10,8 +10,9 @@ from typing import Any
 
 import httpx
 import pytest
+from ojarvis.shell.connection import EngineUnavailableError
 
-from ojarvis_shell.chrome.host import Host
+from ojarvis_shell.chrome.host import UNREACHABLE, Host
 from ojarvis_shell.chrome.native import MAX_TO_CHROME, NativeMessageError, encode, read_message
 
 
@@ -116,3 +117,17 @@ def test_actions_go_to_the_panel_and_their_results_back_to_the_engine() -> None:
     chats = [body for method, path, body in seen if path == "/v1/chat"]
     assert "after_plan" not in chats[0]  # un faux identifiant n'est pas relayé
     assert chats[1]["after_plan"] == ["p1"]
+
+
+def test_the_panel_hears_back_when_no_engine_can_be_rejoined() -> None:
+    """Moteur arrêté et aucun autre à rejoindre : le panneau reçoit une réponse, au lieu
+    d'attendre sans fin une validation perdue."""
+
+    def nobody(request: httpx.Request) -> httpx.Response:
+        del request
+        raise EngineUnavailableError("Aucun moteur à rejoindre.")
+
+    out = io.BytesIO()
+    http = httpx.Client(base_url="http://moteur", transport=httpx.MockTransport(nobody))
+    Host(http, out).handle({"id": 5, "type": "approve", "plan_id": "p1"})
+    assert messages(out) == [{"id": 5, "type": "error", "message": UNREACHABLE}]

@@ -39,6 +39,11 @@ echo "uv $(uv --version | cut -d' ' -f2) · cargo $(cargo --version | cut -d' ' 
 step "Moteur Python"
 (cd "$ROOT/engine" && uv sync --frozen)
 
+step "O-jarvis Shell"
+# Le moteur avec le Shell (mode shell, Jarvis dans Chrome, clics) : `pnpm tauri dev` lance
+# celui-ci quand il est là, sinon le moteur seul d'engine/.
+(cd "$ROOT/shell" && uv sync --frozen)
+
 step "Navigateur de Jarvis et bac à sable"
 # Chromium piloté par le moteur (profil à part, jamais ton navigateur).
 (cd "$ROOT/engine" && uv run playwright install chromium)
