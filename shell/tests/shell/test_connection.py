@@ -170,3 +170,41 @@ def test_a_client_rejoins_the_engine_that_runs_now(monkeypatch: pytest.MonkeyPat
         server.shutdown()
     assert seen == [f"Bearer {'n' * 43}"]  # le jeton du moteur qui tourne
     assert link.info == now
+
+
+def test_every_later_request_goes_to_the_engine_that_runs_now(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le 15/12 : moteur relancé, panneau resté ouvert. La première requête rejoignait le
+    nouveau moteur, mais la suivante (« Valider ») repartait vers l'ancien port et
+    échouait : « Le moteur de Jarvis ne répond pas », rien dans les journaux du moteur."""
+    seen: list[str] = []
+
+    class Engine(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(f"{self.path} {self.headers['Authorization']}")
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            del args
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        gone_port = probe.getsockname()[1]
+    now = EngineInfo(server.server_address[1], os.getpid(), "n" * 43, "1.1.0")
+    # Un seul relais : le moteur courant est connu, il n'y a pas à le rechercher.
+    answers = iter([(EngineInfo(gone_port, 1, "g" * 43, "1.1.0"), None), (now, None)])
+    monkeypatch.setattr(connection, "connect", lambda env: next(answers))
+    link = connection.EngineLink({})
+    link.open()
+    try:
+        with link.client(timeout=5.0) as http:
+            assert http.post("/v1/chat", json={}).status_code == 200
+            assert http.post("/v1/plans/p1/approve", json={}).status_code == 200
+    finally:
+        server.shutdown()
+    token = f"Bearer {'n' * 43}"
+    assert seen == [f"/v1/chat {token}", f"/v1/plans/p1/approve {token}"]

@@ -78,7 +78,7 @@ class Host:
                 self._action_result(ident, message)
             else:
                 self.send({"id": ident, "type": "error", "message": "Demande inconnue."})
-        except httpx.HTTPError:
+        except (httpx.HTTPError, EngineUnavailableError):  # aucun moteur à rejoindre non plus
             self.send({"id": ident, "type": "error", "message": UNREACHABLE})
         except NativeMessageError as error:
             self.send({"id": ident, "type": "error", "message": f"Réponse trop grande : {error}."})

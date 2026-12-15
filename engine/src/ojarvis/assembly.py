@@ -248,6 +248,10 @@ async def _assemble_actions(  # noqa: PLR0917 - un assemblage, pas une logique
             tracer=tracer,
         )
     )
+    if added is None:
+        # Sans lui : ni mode shell, ni actions dans Chrome (le panneau lit la page, sans plus).
+        # En développement, c'est souvent `shell/.venv` qui manque (scripts/install-dev.sh).
+        log.warning("shell_absent", detail="O-jarvis Shell n'est pas installé dans ce moteur")
 
     def tool_context() -> ToolContext:
         return ToolContext(
