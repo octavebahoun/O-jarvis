@@ -39,6 +39,7 @@ Format inspiré de « Keep a Changelog ». Le détail de chaque évolution est d
 
 ### Sécurité
 - Dépendances mises à jour après de nouvelles alertes : react-router 8.5.4 dans l'interface (déni de service, pollution de prototype) ; filelock 4.5.3, opentelemetry-api 1.45.2 et soupsieve 4.1.5 dans le moteur ; cookie 0.18.4, serde_json 1.0.157 et url 2.5.9 dans la coque Tauri.
+- Une action validée ne part qu'une fois : deux « Valider » presque simultanés (double clic, ou l'app et Telegram) lançaient le plan deux fois, et « Valider » et « Refuser » pouvaient passer tous les deux. Un plan dont la fin plante (compte rendu, base) est aussi marqué en échec au lieu de rester « en cours » jusqu'au redémarrage.
 
 ## 1.4.0 — 2 novembre 2026
 

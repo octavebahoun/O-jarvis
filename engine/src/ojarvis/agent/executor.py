@@ -12,7 +12,7 @@ import asyncio
 import json
 from typing import Any
 
-from ojarvis.agent.plans import PLACEHOLDER, PlanRecord, PlanStatus, PlanStore
+from ojarvis.agent.plans import FINISHED, PLACEHOLDER, PlanRecord, PlanStatus, PlanStore
 from ojarvis.audit.journal import AuditJournal
 from ojarvis.context.engine import PERSONA
 from ojarvis.conversations.store import ConversationStore
@@ -88,7 +88,7 @@ class PlanExecutor:
             raise DoubleConfirmationRequiredError(
                 "Ce plan contient une action destructrice : confirme une seconde fois."
             )
-        await self._plans.set_status(plan_id, "approved", decided=True)
+        await self._decide(plan_id, "approved")
         await self._journal.append(
             actor="utilisateur",
             action="plan.approuve",
@@ -112,10 +112,15 @@ class PlanExecutor:
         plan = await self._plans.get(plan_id)
         if plan.status != "proposed" or plan.max_level > 1 or plan.tainted:
             raise ConflictError("Ce plan attend ta décision.", code="plan_needs_decision")
-        await self._plans.set_status(plan_id, "approved", decided=True)
+        await self._decide(plan_id, "approved")
         await self._publish(plan_id, status="approved")
         self._launch(plan_id, double_confirmed=False)
         return await self._plans.get(plan_id)
+
+    async def _decide(self, plan_id: str, status: PlanStatus) -> None:
+        if not await self._plans.decide(plan_id, status):
+            # Une autre décision vient de passer (double clic, autre canal) : on ne relance rien.
+            raise ConflictError("Ce plan n'attend plus de décision.", code="plan_decided")
 
     def _launch(self, plan_id: str, *, double_confirmed: bool) -> None:
         task = asyncio.create_task(self.run(plan_id, double_confirmed=double_confirmed))
@@ -147,7 +152,7 @@ class PlanExecutor:
         plan = await self._plans.get(plan_id)
         if plan.status != "proposed":
             raise ConflictError("Ce plan n'attend plus de décision.", code="plan_decided")
-        await self._plans.set_status(plan_id, "refused", decided=True)
+        await self._decide(plan_id, "refused")
         await self._journal.append(
             actor="utilisateur",
             action="plan.refuse",
@@ -184,11 +189,43 @@ class PlanExecutor:
         return shown
 
     async def run(self, plan_id: str, *, double_confirmed: bool = False) -> None:
-        plan = await self._plans.get(plan_id)
-        # Le canal où le plan a été proposé, et validé tel quel : pas celui où la conversation
-        # est née (elle peut reprendre sur Telegram, ou dans l'app).
-        with delivering_to(plan.channel):
-            await self._run(plan, double_confirmed=double_confirmed)
+        try:
+            plan = await self._plans.get(plan_id)
+            # Le canal où le plan a été proposé, et validé tel quel : pas celui où la
+            # conversation est née (elle peut reprendre sur Telegram, ou dans l'app).
+            with delivering_to(plan.channel):
+                await self._run(plan, double_confirmed=double_confirmed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # Une panne hors des étapes (synthèse, base…) ne laisse pas le plan « en cours ».
+            log.exception("plan_run_failed", plan=plan_id)
+            await self._fail_unfinished(plan_id, type(exc).__name__)
+
+    async def _fail_unfinished(self, plan_id: str, error: str) -> None:
+        try:
+            plan = await self._plans.get(plan_id)
+            if plan.status in FINISHED:
+                return  # le plan était déjà fini : seule l'annonce a manqué
+            for step in plan.steps:
+                if step.status == "running":
+                    await self._plans.set_step(
+                        plan_id,
+                        step.position,
+                        status="failed",
+                        error=f"Erreur inattendue ({error}).",
+                    )
+                elif step.status == "pending":
+                    await self._plans.set_step(plan_id, step.position, status="skipped")
+            await self._plans.set_result(
+                plan_id, "failed", f"Plan arrêté par une erreur inattendue ({error})."
+            )
+            await self._bus.publish(
+                "plan.finished",
+                {"id": plan_id, "status": "failed", "conversation_id": plan.conversation_id},
+            )
+        except Exception:
+            log.exception("plan_failure_not_saved", plan=plan_id)
 
     async def _run(self, plan: PlanRecord, *, double_confirmed: bool) -> None:
         plan_id = plan.id
