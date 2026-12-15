@@ -1,14 +1,15 @@
-"""Outils du navigateur de Jarvis : ouvrir et lire (niveau 1), cliquer et remplir (niveau 2).
+"""Outils du navigateur de Jarvis : ouvrir et lire (niveau 1), cliquer, remplir et les touches
+qui agissent (niveau 2).
 
 Ouvrir une page d'un domaine où tu es connecté utilise tes cookies : niveau 2 aussi.
 """
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ojarvis.browser.page import MAX_ELEMENTS, PageView
 from ojarvis.browser.session import BrowserSession
@@ -155,3 +156,89 @@ class BrowserFill(Tool[FillArgs]):
         del ctx
         view = await self._session.fill(args.champ, args.valeur, args.numero)
         return _output(view, f"Champ « {args.champ} » rempli.")
+
+
+#: Les touches permises, par leur nom en français : pas de raccourci libre (Ctrl+…).
+KEYS: dict[str, str] = {
+    "Entrée": "Enter",
+    "Échap": "Escape",
+    "Tab": "Tab",
+    "Maj+Tab": "Shift+Tab",
+    "Espace": "Space",
+    "Retour arrière": "Backspace",
+    "Flèche haut": "ArrowUp",
+    "Flèche bas": "ArrowDown",
+    "Flèche gauche": "ArrowLeft",
+    "Flèche droite": "ArrowRight",
+    "Page suivante": "PageDown",
+    "Page précédente": "PageUp",
+    "Début": "Home",
+    "Fin": "End",
+}
+
+Key = Literal[
+    "Entrée",
+    "Échap",
+    "Tab",
+    "Maj+Tab",
+    "Espace",
+    "Retour arrière",
+    "Flèche haut",
+    "Flèche bas",
+    "Flèche gauche",
+    "Flèche droite",
+    "Page suivante",
+    "Page précédente",
+    "Début",
+    "Fin",
+]
+
+#: Ces touches ne font que se déplacer dans la page : elles n'envoient, ne cochent et
+#: n'effacent rien. Les autres (Entrée, Espace, flèches, Retour arrière) peuvent agir.
+MOVING_KEYS = frozenset(
+    {"Échap", "Tab", "Maj+Tab", "Page suivante", "Page précédente", "Début", "Fin"}
+)
+
+
+class KeyArgs(ToolArgs):
+    touche: Key = Field(description="La touche : Entrée pour valider une recherche, Échap…")
+    element: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="Nom de l'élément où appuyer (sinon : là où est le curseur de la page).",
+    )
+    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=_NUMBER)
+
+    @model_validator(mode="after")
+    def _number_with_name(self) -> Self:
+        # Sur un élément précis : son numéro, et son nom revérifié au dernier moment.
+        if (self.element is None) != (self.numero is None):
+            raise ValueError("un élément précis se désigne par son nom et son numéro ensemble")
+        return self
+
+
+class BrowserKey(Tool[KeyArgs]):
+    name: ClassVar[str] = "navigateur_touche"
+    description: ClassVar[str] = (
+        "Appuie sur une touche dans la page ouverte : Entrée pour valider une recherche ou un "
+        "formulaire sans bouton, Échap pour fermer une fenêtre, Tab pour passer au champ "
+        "suivant. Sur un élément précis : son nom et son numéro."
+    )
+    Args: ClassVar[type[ToolArgs]] = KeyArgs
+    level: ClassVar[Level] = Level.AGIR
+
+    def __init__(self, session: BrowserSession) -> None:
+        self._session = session
+
+    def level_for(self, args: KeyArgs) -> Level:
+        return Level.LIRE if args.touche in MOVING_KEYS else Level.AGIR
+
+    def describe(self, args: KeyArgs) -> str:
+        where = f" sur {_which(args.element, args.numero)}" if args.element else ""
+        return f"Appuyer sur {args.touche}{where} dans la page ouverte"
+
+    async def run(self, args: KeyArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        view = await self._session.press(KEYS[args.touche], args.element, args.numero)
+        return _output(view, f"Touche {args.touche} appuyée.")

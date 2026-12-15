@@ -288,15 +288,32 @@ class BrowserSession:
                 element = await _by_name(page, target)
             before = await _signature(page)
             await element.click()
-            with contextlib.suppress(Exception):
-                await self._page.wait_for_load_state(
-                    "domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
-                )
-            await _settle(self._page, before=before)
-            view = await self._view(self._page)
-            await self._persist()
-            await self._watch()  # un clic a pu ouvrir un nouvel onglet
-            return view
+            return await self._after_action(before)
+
+    async def press(self, key: str, target: str | None = None, ref: int | None = None) -> PageView:
+        """Appuie sur une touche : sur l'élément n° `ref` (son nom `target` revérifié), ou là
+        où se trouve le curseur de la page. Entrée peut envoyer un formulaire : on attend la
+        page suivante comme après un clic."""
+        async with self._lock:
+            page = self._require_page()
+            await self._watch()
+            before = await _signature(page)
+            if ref is not None:
+                element = await self._refs.find(page, ref, target or "")
+                await element.press(key)
+            else:
+                await page.keyboard.press(key)
+            return await self._after_action(before)
+
+    async def _after_action(self, before: str | None) -> PageView:
+        """Après un geste : la page qui se charge, puis celle qui se dessine, puis sa lecture."""
+        with contextlib.suppress(Exception):
+            await self._page.wait_for_load_state("domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        await _settle(self._page, before=before)
+        view = await self._view(self._page)
+        await self._persist()
+        await self._watch()  # un geste a pu ouvrir un nouvel onglet
+        return view
 
     async def fill(self, field_name: str, value: str, ref: int | None = None) -> PageView:
         async with self._lock:
