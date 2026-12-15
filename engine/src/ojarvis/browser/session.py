@@ -5,8 +5,9 @@
   utiliser un cookie : niveau 2. Une page anonyme piégée n'a donc jamais tes sessions.
 - Tout le trafic passe par un proxy de garde (`proxy.py`) : seules les adresses publiques
   sont joignables, redirections comprises (pas le moteur, la box ni le réseau local).
-- On lit le texte visible et la liste des boutons, liens et champs ; on agit en les
-  désignant par leur nom, comme on le dirait à quelqu'un.
+- On lit le texte visible et la liste numérotée des boutons, liens et champs ; on agit en
+  les désignant par leur nom, comme on le dirait à quelqu'un, ou par leur numéro quand deux
+  portent le même nom (le nom est alors revérifié : `refs.py`).
 - Connexion : une fenêtre visible où tu te connectes toi-même ; Jarvis ne tape jamais
   un mot de passe ni un numéro de carte.
 - Voir Jarvis agir (#34) : la page est filmée pour l'app (`live.py`), et l'option
@@ -26,19 +27,20 @@ import anyio.to_thread
 from ojarvis.browser.live import LiveView
 from ojarvis.browser.login import _LoginWindow, install_chromium
 from ojarvis.browser.page import (
-    _ELEMENTS_SCRIPT,
     _LINKS_SCRIPT,
     _PROTECTED_FIELD_JS,
     _TABLES_SCRIPT,
-    MAX_ELEMENTS,
+    _TEXT_FIELD_JS,
     MAX_LINKS,
     MAX_TEXT,
     PageView,
+    _by_name,
+    _field_by_name,
     _settle,
     _signature,
-    _single,
 )
 from ojarvis.browser.proxy import GuardProxy
+from ojarvis.browser.refs import ElementRefs
 from ojarvis.browser.vault import CookieVault, State, in_domain
 from ojarvis.core.errors import ConflictError, InvalidInputError, NotFoundError, UnavailableError
 from ojarvis.core.logs import get_logger
@@ -74,6 +76,8 @@ class BrowserSession:
         self._contexts: dict[bool, Any] = {}
         self._page: Any = None
         self._page_identity = False
+        #: Les éléments numérotés de la dernière lecture de la page.
+        self._refs = ElementRefs()
         self._lock = asyncio.Lock()
         # Proxy de garde partagé avec les autres outils web (sinon, le sien).
         self._proxy = proxy or GuardProxy(allowed_hosts=allowed_hosts)
@@ -227,7 +231,7 @@ class BrowserSession:
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT] + "\n[…page tronquée]"
-        elements = await page.evaluate(_ELEMENTS_SCRIPT, MAX_ELEMENTS)
+        elements = await self._refs.capture(page)
         return PageView(title, page.url, text, list(elements), self._page_identity)
 
     async def goto(self, url: str) -> PageView:
@@ -272,55 +276,48 @@ class BrowserSession:
 
     # ------------------------------------------------------------------ actions
 
-    async def click(self, target: str) -> PageView:
+    async def click(self, target: str, ref: int | None = None) -> PageView:
+        """Clique sur un bouton ou un lien : par son numéro (`ref`, son nom revérifié) ou,
+        sans numéro, par son nom seul s'il n'y a pas de doute."""
         async with self._lock:
             page = self._require_page()
-            candidates = (
-                page.get_by_role("button", name=target, exact=True),
-                page.get_by_role("link", name=target, exact=True),
-                page.get_by_role("button", name=target),
-                page.get_by_role("link", name=target),
-                page.get_by_text(target, exact=True),
-            )
             await self._watch()
-            for locator in candidates:
-                element = await _single(locator, same_link=True)
-                if element is not None:
-                    before = await _signature(page)
-                    await element.click()
-                    with contextlib.suppress(Exception):
-                        await self._page.wait_for_load_state(
-                            "domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
-                        )
-                    await _settle(self._page, before=before)
-                    view = await self._view(self._page)
-                    await self._persist()
-                    await self._watch()  # un clic a pu ouvrir un nouvel onglet
-                    return view
-            raise NotFoundError(f"Élément « {target} » introuvable (ou ambigu) sur la page.")
+            if ref is not None:
+                element = await self._refs.find(page, ref, target)
+            else:
+                element = await _by_name(page, target)
+            before = await _signature(page)
+            await element.click()
+            with contextlib.suppress(Exception):
+                await self._page.wait_for_load_state(
+                    "domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
+                )
+            await _settle(self._page, before=before)
+            view = await self._view(self._page)
+            await self._persist()
+            await self._watch()  # un clic a pu ouvrir un nouvel onglet
+            return view
 
-    async def fill(self, field_name: str, value: str) -> PageView:
+    async def fill(self, field_name: str, value: str, ref: int | None = None) -> PageView:
         async with self._lock:
             page = self._require_page()
-            candidates = (
-                page.get_by_label(field_name, exact=True),
-                page.get_by_label(field_name),
-                page.get_by_placeholder(field_name),
-                page.get_by_role("textbox", name=field_name),
-            )
-            for locator in candidates:
-                field = await _single(locator)
-                if field is not None:
-                    if await field.evaluate(_PROTECTED_FIELD_JS):
-                        raise InvalidInputError(
-                            "Jarvis ne saisit ni mot de passe ni carte bancaire : connecte-toi "
-                            "toi-même (Réglages > Navigateur).",
-                            code="secret_field",
-                        )
-                    await self._watch()
-                    await field.fill(value)
-                    return await self._view(page)
-            raise NotFoundError(f"Champ « {field_name} » introuvable (ou ambigu) sur la page.")
+            if ref is not None:
+                field = await self._refs.find(page, ref, field_name)
+                if not await field.evaluate(_TEXT_FIELD_JS):
+                    raise InvalidInputError(
+                        f"L'élément n° {ref} n'est pas un champ où écrire.", code="not_a_field"
+                    )
+            else:
+                field = await _field_by_name(page, field_name)
+            if await field.evaluate(_PROTECTED_FIELD_JS):
+                raise InvalidInputError(
+                    "Jarvis ne saisit ni mot de passe ni carte bancaire : connecte-toi "
+                    "toi-même (Réglages > Navigateur).",
+                    code="secret_field",
+                )
+            await self._watch()
+            await field.fill(value)
+            return await self._view(page)
 
     # ------------------------------------------------------------------ connexion
 

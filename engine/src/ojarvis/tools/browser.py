@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from ojarvis.browser.page import PageView
+from ojarvis.browser.page import MAX_ELEMENTS, PageView
 from ojarvis.browser.session import BrowserSession
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
 
@@ -33,7 +33,7 @@ class BrowserOpen(Tool[OpenArgs]):
     name: ClassVar[str] = "navigateur_ouvrir"
     description: ClassVar[str] = (
         "Ouvre une page dans le navigateur de Jarvis et rend son texte et ses éléments "
-        "(boutons, liens, champs). Sur un domaine autorisé dans les réglages, la session "
+        "numérotés (boutons, liens, champs). Sur un domaine autorisé dans les réglages, la session "
         "enregistrée est utilisée : niveau 2."
     )
     Args: ClassVar[type[ToolArgs]] = OpenArgs
@@ -91,12 +91,23 @@ class BrowserRead(Tool[ReadArgs]):
         return _output(await self._session.current())
 
 
+_NUMBER = (
+    "Son numéro [n] dans la dernière lecture de la page : à donner quand deux éléments "
+    "portent le même nom. Le nom est alors revérifié avant d'agir."
+)
+
+
+def _which(name: str, number: int | None) -> str:
+    return f"« {name} »" + (f" (n° {number})" if number is not None else "")
+
+
 class ClickArgs(ToolArgs):
     element: str = Field(
         min_length=1,
         max_length=200,
         description="Nom visible du bouton ou du lien, tel qu'il apparaît dans la page.",
     )
+    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=_NUMBER)
 
 
 class BrowserClick(Tool[ClickArgs]):
@@ -109,11 +120,11 @@ class BrowserClick(Tool[ClickArgs]):
         self._session = session
 
     def describe(self, args: ClickArgs) -> str:
-        return f"Cliquer sur « {args.element} » dans la page ouverte"
+        return f"Cliquer sur {_which(args.element, args.numero)} dans la page ouverte"
 
     async def run(self, args: ClickArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
-        return _output(await self._session.click(args.element))
+        return _output(await self._session.click(args.element, args.numero))
 
 
 class FillArgs(ToolArgs):
@@ -121,6 +132,7 @@ class FillArgs(ToolArgs):
         min_length=1, max_length=200, description="Nom visible du champ (libellé ou indication)."
     )
     valeur: str = Field(max_length=5000, description="Texte à écrire dans le champ.")
+    numero: int | None = Field(default=None, ge=1, le=MAX_ELEMENTS, description=_NUMBER)
 
 
 class BrowserFill(Tool[FillArgs]):
@@ -137,9 +149,9 @@ class BrowserFill(Tool[FillArgs]):
 
     def describe(self, args: FillArgs) -> str:
         value = args.valeur if len(args.valeur) <= 80 else args.valeur[:77] + "…"
-        return f"Écrire « {value} » dans le champ « {args.champ} »"
+        return f"Écrire « {value} » dans le champ {_which(args.champ, args.numero)}"
 
     async def run(self, args: FillArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
-        view = await self._session.fill(args.champ, args.valeur)
+        view = await self._session.fill(args.champ, args.valeur, args.numero)
         return _output(view, f"Champ « {args.champ} » rempli.")
