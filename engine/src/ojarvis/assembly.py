@@ -220,6 +220,7 @@ async def _assemble_actions(  # noqa: PLR0917 - un assemblage, pas une logique
             *integration_tools(integrations),
             *desktop_tools(router, screen_vision, images=images),
         ],
+        home=user_home,
     )
     # Jarvis s'étend : les skills actifs apportent leurs outils, testés en bac à sable.
     skills = SkillService(SkillStore(db), SkillRunner(sandbox), tools, bus)

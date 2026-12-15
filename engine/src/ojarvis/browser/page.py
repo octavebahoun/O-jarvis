@@ -55,18 +55,27 @@ _ELEMENTS_SCRIPT = f"""
   const name = {_NAME_JS.strip()};
   const items = [];
   const nodes = [];
-  const query = 'a[href], button, input:not([type=hidden]), select, textarea, [role=button]';
-  for (const el of document.querySelectorAll(query)) {{
+  const query = 'a[href], button, input:not([type=hidden]), select, textarea, [role=button], '
+    + 'label';
+  const shown = (el) => {{
     const box = el.getBoundingClientRect();
     const style = window.getComputedStyle(el);
-    if ((box.width === 0 && box.height === 0) || style.visibility === 'hidden') continue;
-    if (box.bottom < 0) continue;
+    return !((box.width === 0 && box.height === 0) || style.visibility === 'hidden');
+  }};
+  for (const el of document.querySelectorAll(query)) {{
+    // Un libellé ne compte que s'il remplace un champ de fichier caché (« Choisir… »).
+    const file = el.tagName === 'INPUT' && el.type === 'file';
+    if (el.tagName === 'LABEL'
+      && (!el.control || el.control.type !== 'file'
+        || (shown(el.control) && window.getComputedStyle(el.control).opacity !== '0'))) continue;
+    if (!shown(el) || el.getBoundingClientRect().bottom < 0) continue;
     const button = el.tagName === 'BUTTON' || el.getAttribute('role') === 'button'
       || ['submit', 'button'].includes(el.type);
-    const kind = el.tagName === 'A' ? 'lien' : button ? 'bouton'
-      : el.tagName === 'SELECT' ? 'liste' : el.type === 'checkbox' ? 'case'
+    const kind = el.tagName === 'A' ? 'lien' : file || el.tagName === 'LABEL' ? 'fichier'
+      : button ? 'bouton' : el.tagName === 'SELECT' ? 'liste' : el.type === 'checkbox' ? 'case'
       : el.type === 'radio' ? 'choix' : 'champ';
-    const label = name(el);
+    const label = (file ? (el.labels[0] ? el.labels[0].innerText : '') : name(el)).trim()
+      .slice(0, 80) || (kind === 'fichier' ? 'Choisir un fichier' : '');
     if (!label) continue;
     nodes.push(el);
     const item = {{ref: nodes.length, kind, label}};
@@ -77,6 +86,10 @@ _ELEMENTS_SCRIPT = f"""
       item.detail = `choisi : ${{chosen || 'rien'}} ; choix : ${{shown}}`;
     }}
     if (kind === 'case' || kind === 'choix') item.detail = el.checked ? 'cochée' : 'non cochée';
+    if (kind === 'fichier') {{
+      const input = file ? el : el.control;
+      item.detail = input.files.length ? `joint : ${{input.files[0].name}}` : 'aucun fichier';
+    }}
     items.push(item);
     if (items.length >= limit) break;
   }}

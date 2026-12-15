@@ -19,11 +19,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import anyio.to_thread
 
+from ojarvis.browser.files import Saved, attach, fetch, file_target, go_to_file
 from ojarvis.browser.gestures import check, choose
 from ojarvis.browser.live import LiveView
 from ojarvis.browser.login import _LoginWindow, install_chromium
@@ -64,8 +66,13 @@ class BrowserSession:
         proxy: GuardProxy | None = None,
         visible: Callable[[], bool] = lambda: False,
         live: LiveView | None = None,
+        downloads: Path | None = None,
     ) -> None:
         self._vault = vault
+        #: `Téléchargements/Jarvis` ; sans lui, rien n'est téléchargé.
+        self._downloads = downloads
+        #: Vrai le temps de `navigateur_telecharger` : tout autre téléchargement est annulé.
+        self._expecting = False
         #: Chromium en fenêtre (option « Montrer le navigateur »), relu à chaque lancement.
         self._visible = visible
         self._headless: bool | None = None
@@ -153,7 +160,7 @@ class BrowserSession:
             locale="fr-FR",
             timezone_id="Europe/Paris",
             viewport={"width": 1280, "height": 900},
-            accept_downloads=False,
+            accept_downloads=True,  # puis annulés, sauf par navigateur_telecharger
             service_workers="block",
         )
         context.set_default_timeout(ACTION_TIMEOUT_MS)
@@ -162,8 +169,16 @@ class BrowserSession:
 
     def _adopt(self, page: Any) -> None:
         """Une page ouverte par un clic (nouvel onglet) devient la page courante."""
+        page.on("download", self._stray)
         if self._page is not None and page.context == self._page.context:
             self._page = page
+
+    async def _stray(self, download: Any) -> None:
+        """Un téléchargement que tu n'as pas validé (une page qui en lance un seule) : annulé."""
+        if not self._expecting:
+            with contextlib.suppress(Exception):
+                await download.cancel()  # un petit fichier a pu finir : on l'efface
+                await download.delete()
 
     async def change_vault[T](self, change: Callable[[], T]) -> T:
         """Modifie le coffre (import, révocation, connexion) sans course avec une page en
@@ -246,21 +261,35 @@ class BrowserSession:
         elements = await self._refs.capture(page)
         return PageView(title, page.url, text, list(elements), self._page_identity, position)
 
-    async def goto(self, url: str) -> PageView:
+    async def _page_for(self, url: str) -> tuple[str, Any]:
+        """L'adresse vérifiée et la page du bon contexte (anonyme, ou avec tes cookies)."""
         target = await check_public_url(url, allowed_hosts=self._allowed_hosts)
         identity = self.uses_identity(target)
+        context = await self._context(identity)
+        if self._page is None or self._page.is_closed() or self._page_identity != identity:
+            if self._page is not None and not self._page.is_closed():
+                with contextlib.suppress(Exception):
+                    await self._page.close()
+            self._page = await context.new_page()
+            self._page_identity = identity
+        return target, self._page
+
+    async def goto(self, url: str) -> PageView:
         async with self._lock:
-            context = await self._context(identity)
-            if self._page is None or self._page.is_closed() or self._page_identity != identity:
-                if self._page is not None and not self._page.is_closed():
-                    with contextlib.suppress(Exception):
-                        await self._page.close()
-                self._page = await context.new_page()
-                self._page_identity = identity
+            target, page = await self._page_for(url)
             await self._watch()  # on voit la page se charger
-            await self._page.goto(
-                target, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
-            )
+            try:
+                await page.goto(
+                    target, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
+                )
+            except Exception as exc:
+                if "Download is starting" not in str(exc):
+                    raise
+                raise InvalidInputError(
+                    "Cette adresse est un fichier, pas une page : télécharge-le avec "
+                    "navigateur_telecharger.",
+                    code="is_a_download",
+                ) from None
             await _settle(self._page)
             view = await self._view(self._page)
             await self._persist()
@@ -350,10 +379,45 @@ class BrowserSession:
             await _settle(page, before=before)
             return await self._view(page, screen=True)
 
-    async def _element(self, page: Any, target: str, ref: int | None) -> Any:
+    # ------------------------------------------------------------------ fichiers
+
+    async def download(self, target: str | None, ref: int | None, url: str | None) -> Saved:
+        """Télécharge par un clic sur un lien ou un bouton de la page (son nom, ou son
+        numéro), ou en allant à l'adresse d'un fichier ; le range dans Téléchargements/Jarvis."""
+        if self._downloads is None:
+            raise InvalidInputError("Les téléchargements sont coupés.", code="downloads_off")
+        async with self._lock:
+            if url is not None:
+                address, page = await self._page_for(url)
+            else:
+                page = self._require_page()
+                element = await self._element(page, target or "", ref, field=False)
+            await self._watch()
+            self._expecting = True
+            try:
+                if url is not None:
+                    return await fetch(page, lambda: go_to_file(page, address), self._downloads)
+                return await fetch(page, element.click, self._downloads)
+            finally:
+                self._expecting = False
+
+    async def upload(self, target: str, ref: int | None, path: Path) -> PageView:
+        """Joint un fichier de ton PC par un champ de fichier ou le bouton qui le choisit."""
+        async with self._lock:
+            page = self._require_page()
+            finding = (
+                file_target(page, target) if ref is None else self._refs.find(page, ref, target)
+            )
+            element = await finding
+            await self._watch()
+            before = await _signature(page)
+            await attach(page, element, path)
+            return await self._after_action(before)
+
+    async def _element(self, page: Any, target: str, ref: int | None, *, field: bool = True) -> Any:
         if ref is not None:
             return await self._refs.find(page, ref, target)
-        return await _field_by_name(page, target)
+        return await (_field_by_name if field else _by_name)(page, target)
 
     async def _after_action(self, before: str | None) -> PageView:
         """Après un geste : la page qui se charge, puis celle qui se dessine, puis sa lecture."""
