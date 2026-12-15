@@ -199,6 +199,17 @@ class Atspi:
             out += level
         return out
 
+    def node(self, bus: str, path: str) -> Node | None:
+        """Un objet relu tel qu'il est maintenant ; None s'il n'existe plus."""
+        found = self._read(bus, [(path, "", -1)])
+        return found[0] if found else None
+
+    def parent(self, bus: str, path: str) -> str | None:
+        try:
+            return str(self.one(_get(bus, path, "Parent"))[0][1][1])
+        except Exception:  # un objet détruit
+            return None
+
     def text(self, bus: str, path: str, limit: int) -> str:
         """Le texte d'un champ (interface Text), coupé à `limit` caractères."""
         try:

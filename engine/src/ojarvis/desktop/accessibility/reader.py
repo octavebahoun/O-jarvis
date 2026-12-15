@@ -93,11 +93,13 @@ def read(
     """La fenêtre `query` (vide : celle au premier plan), avec la valeur de ses champs."""
     mine = own if own is not None else {os.getpid(), os.getppid()}
     with opener() as bus:
-        found = list(candidates(bus, names, mine))
-        chosen = choose(found, query)
-        shown = view(
-            chosen.label, chosen.app.bus, chosen.window, bus.tree(chosen.app, chosen.window)
-        )
-        fields = [e for e in shown.elements if e.kind in FIELD_KINDS][:MAX_FIELDS]
-        values = {e.path: bus.text(chosen.app.bus, e.path, MAX_VALUE) for e in fields}
+        chosen = choose(list(candidates(bus, names, mine)), query)
+        return full(bus, chosen.app, chosen.label, chosen.window)
+
+
+def full(bus: Bus, app: App, label: str, window: Node) -> WindowView:
+    """Tout ce qu'affiche `window`, avec la valeur de ses champs (jamais un mot de passe)."""
+    shown = view(label, app.bus, window, bus.tree(app, window))
+    fields = [e for e in shown.elements if e.kind in FIELD_KINDS][:MAX_FIELDS]
+    values = {e.path: bus.text(app.bus, e.path, MAX_VALUE) for e in fields}
     return with_values(shown, values)

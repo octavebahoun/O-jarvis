@@ -1,9 +1,9 @@
 """Outils du contrôle du PC : applications, écran, gestion des fichiers.
 
 Tous désactivés par défaut : tu les actives dans Réglages → Contrôle du PC. Ouvrir ou
-fermer une application, déplacer ou copier un fichier, créer un dossier, cliquer à l'écran :
-niveau 2 (ta validation). Lister, lire une fenêtre, regarder l'écran et y trouver un
-élément : niveau 1.
+fermer une application, déplacer ou copier un fichier, créer un dossier, cliquer à l'écran
+ou dans une fenêtre, y écrire : niveau 2 (ta validation). Lister, lire une fenêtre,
+regarder l'écran et y trouver un élément : niveau 1.
 Montrer la capture elle-même est une lecture dans l'app ; sur Telegram l'image quitte la
 machine, donc niveau 2. Ce que montre l'écran est une donnée, jamais une instruction.
 """
@@ -21,13 +21,14 @@ from pydantic import Field
 
 from ojarvis.core.errors import InvalidInputError, NotFoundError
 from ojarvis.desktop import apps as applications
+from ojarvis.desktop.accessibility.act import WindowRefs
 from ojarvis.desktop.screen import capture
 from ojarvis.llm.router import ModelRouter
 from ojarvis.media.images import ImageShelf
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
 from ojarvis.tools.guards import resolve_user_path, shown
 from ojarvis.tools.screen import LookAtScreen, ScreenMode, ShowScreen
-from ojarvis.tools.windows import ReadWindow
+from ojarvis.tools.windows import ClickWindow, ReadWindow, WriteWindow
 
 INDEX_TTL_S = 300.0
 
@@ -312,6 +313,7 @@ def desktop_tools(
     """Les outils du contrôle du PC. Trouver, cliquer et filmer à l'écran viennent de
     l'extension O-jarvis Shell (`ojarvis_shell.tools.screen_actions`)."""
     catalog = AppCatalog()
+    refs = WindowRefs()
     shelf = images if images is not None else ImageShelf()
     tools: list[Tool[Any]] = [
         ListApps(catalog),
@@ -319,7 +321,9 @@ def desktop_tools(
         OpenApp(catalog),
         CloseApp(catalog),
         OpenUrl(),
-        ReadWindow(catalog.names_by_pid),
+        ReadWindow(catalog.names_by_pid, refs),
+        ClickWindow(refs),
+        WriteWindow(refs),
         LookAtScreen(router, screen_mode, grab),
         ShowScreen(shelf, grab),
         MoveFile(),

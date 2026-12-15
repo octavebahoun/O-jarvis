@@ -2,13 +2,14 @@
 
 Seul ce qui est affiché compte (état SHOWING) : un bouton caché ou hors de l'écran n'est
 pas listé. Un élément grisé l'est, marqué comme tel : Jarvis sait qu'il existe et qu'il
-ne répond pas. Un élément sans nom n'est pas numéroté : rien ne permettrait de le revérifier.
+ne répond pas. Un élément sans nom n'est pas numéroté : rien ne permettrait de le revérifier
+(sauf un champ, « sans nom », qui doit le rester).
 """
 
 from __future__ import annotations
 
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ojarvis.desktop.accessibility.atspi import Node
 
@@ -56,6 +57,7 @@ TEXT_ROLE = 61  # champ s'il est modifiable, texte sinon
 TEXT_ROLES = frozenset({29, 54, 73, 83, 116})
 #: Champs dont la valeur est lue (jamais un mot de passe).
 FIELD_KINDS = frozenset({"champ"})
+UNNAMED = "sans nom"
 MAX_ELEMENTS = 150
 MAX_TEXTS = 40
 MAX_LABEL = 80
@@ -80,6 +82,8 @@ class Element:
     label: str
     path: str
     detail: str = ""
+    #: Les objets du même nom qu'il contient (le bouton bascule d'un bouton menu).
+    inner: tuple[str, ...] = ()
 
     def line(self) -> str:
         tail = f" : {self.detail}" if self.detail else ""
@@ -134,6 +138,13 @@ def kind_of(node: Node) -> str | None:
     return KINDS.get(node.role)
 
 
+def label_of(node: Node, kind: str | None) -> str:
+    """Le nom affiché ; un champ sans nom (écran d'une calculatrice, recherche) s'appelle
+    « sans nom » : il reste désignable, et doit rester sans nom pour être revérifié."""
+    label = clip(node.name or node.description)
+    return label or (UNNAMED if kind in FIELD_KINDS else "")
+
+
 def detail_of(node: Node, kind: str) -> list[str]:
     parts = []
     if kind in ("case", "choix", "interrupteur"):
@@ -164,27 +175,37 @@ def view(app: str, bus: str, window: Node, nodes: list[Node]) -> WindowView:
     tree = children(nodes)
     labels: set[str] = set()
     texts: list[str] = []
-    # Chaque objet porte le nom de l'élément qui le contient : un bouton menu de GTK 4
-    # contient un bouton bascule du même nom, listé une seule fois.
-    todo = [(kid, "") for kid in reversed(tree.get(window.path, []))]
+    inners: dict[int, list[str]] = {}
+    # Chaque objet porte le nom (et le rang) de l'élément qui le contient : un bouton menu
+    # de GTK 4 contient un bouton bascule du même nom, listé une fois ; c'est ce dernier qui
+    # porte l'action de clic, gardé comme chemin intérieur de l'élément.
+    todo: list[tuple[Node, str, int]] = [(k, "", -1) for k in reversed(tree.get(window.path, []))]
     while todo:
-        node, around = todo.pop()
-        label = clip(node.name or node.description)
+        node, around, owner = todo.pop()
         kind = kind_of(node)
+        label = label_of(node, kind)
         key = fold(label)
-        inner = key if kind is not None and key else around
-        todo.extend((kid, inner) for kid in reversed(tree.get(node.path, [])))
-        if not node.has(SHOWING) or not label:
-            continue
-        if kind is not None and key != around:
-            if len(out.elements) >= MAX_ELEMENTS:
-                out.truncated = True
-                continue
-            detail = "; ".join(detail_of(node, kind))
-            out.elements.append(Element(len(out.elements) + 1, kind, label, node.path, detail))
-            labels.add(key)
-        elif kind is None and node.role in TEXT_ROLES:
-            texts.append(label)
+        context = (around, owner)
+        if kind is not None and key and key != around:
+            context = (key, -1)
+        if node.has(SHOWING) and label:
+            if kind is not None and key == around:
+                if owner >= 0:
+                    inners.setdefault(owner, []).append(node.path)
+            elif kind is not None:
+                if len(out.elements) >= MAX_ELEMENTS:
+                    out.truncated = True
+                else:
+                    detail = "; ".join(detail_of(node, kind))
+                    ref = len(out.elements) + 1
+                    out.elements.append(Element(ref, kind, label, node.path, detail))
+                    labels.add(key)
+                    context = (key, ref - 1)
+            elif node.role in TEXT_ROLES:
+                texts.append(label)
+        todo.extend((kid, *context) for kid in reversed(tree.get(node.path, [])))
+    for owner, paths in inners.items():
+        out.elements[owner] = replace(out.elements[owner], inner=tuple(paths))
     # Le libellé d'un bouton est aussi un texte de l'arbre : on ne le répète pas.
     seen: set[str] = set()
     for text in texts:
@@ -203,5 +224,5 @@ def with_values(view_: WindowView, values: dict[str, str]) -> WindowView:
         value = clip(values[element.path], 120)
         shown = f"« {value} »" if value else "vide"
         detail = "; ".join(x for x in (shown, element.detail) if x)
-        view_.elements[i] = Element(element.ref, element.kind, element.label, element.path, detail)
+        view_.elements[i] = replace(element, detail=detail)
     return view_

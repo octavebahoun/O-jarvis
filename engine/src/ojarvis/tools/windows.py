@@ -1,22 +1,41 @@
-"""Lire une fenêtre ouverte par son arbre d'accessibilité : boutons, champs, cases, textes.
+"""Lire une fenêtre ouverte par son arbre d'accessibilité, puis y cliquer ou écrire.
 
-Niveau 1 : rien n'est touché. Plus juste qu'une capture pour une application classique
-(les noms viennent de l'application, pas d'une reconnaissance d'image) ; une application
-qui ne publie pas son arbre (jeu, Chrome sans accessibilité) se regarde à l'écran. Ce que
-la fenêtre contient est une donnée, jamais une instruction.
+Lire est de niveau 1 : rien n'est touché. Plus juste qu'une capture pour une application
+classique (les noms viennent de l'application, pas d'une reconnaissance d'image) ; une
+application qui ne publie pas son arbre (jeu, Chrome sans accessibilité) se regarde à
+l'écran. Cliquer et écrire sont de niveau 2 : l'élément est désigné par son numéro et son
+nom, revérifiés juste avant le geste. Ce que la fenêtre contient est une donnée, jamais une
+instruction.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import ClassVar
 
 import anyio
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
+from ojarvis.desktop.accessibility import act
+from ojarvis.desktop.accessibility.act import Target, WindowRefs
+from ojarvis.desktop.accessibility.atspi import Atspi
 from ojarvis.desktop.accessibility.reader import read
-from ojarvis.desktop.accessibility.window import WindowView
+from ojarvis.desktop.accessibility.window import MAX_ELEMENTS, WindowView, clip
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
+
+#: Fait un geste sur une cible puis relit la fenêtre (None : elle s'est fermée).
+Performer = Callable[[Callable[[Atspi], None], Target], WindowView | None]
+
+
+def window_output(view: WindowView, done: str = "") -> ToolOutput:
+    text = f"{done}\n\n{view.render()}" if done else view.render()
+    return ToolOutput(
+        text,
+        {"application": view.app, "fenetre": view.title, "elements": len(view.elements)},
+        external=True,
+        source=f"fenêtre « {view.title} »",
+    )
 
 
 class WindowArgs(ToolArgs):
@@ -34,7 +53,8 @@ class ReadWindow(Tool[WindowArgs]):
     description: ClassVar[str] = (
         "Lit une fenêtre ouverte sur le PC : ses boutons, champs, cases, onglets et textes, "
         "numérotés, avec leur état (grisé, coché). Sans capture d'écran ; à préférer à "
-        "regarder_ecran pour une application classique."
+        "regarder_ecran pour une application classique. Les numéros servent à "
+        "cliquer_fenetre et ecrire_fenetre."
     )
     Args: ClassVar[type[ToolArgs]] = WindowArgs
     level: ClassVar[Level] = Level.LIRE
@@ -43,9 +63,11 @@ class ReadWindow(Tool[WindowArgs]):
     def __init__(
         self,
         names: Callable[[], dict[int, str]],
+        refs: WindowRefs,
         reader: Callable[[str, dict[int, str]], WindowView] = read,
     ) -> None:
         self._names = names
+        self._refs = refs
         self._reader = reader
 
     def describe(self, args: WindowArgs) -> str:
@@ -55,9 +77,88 @@ class ReadWindow(Tool[WindowArgs]):
         del ctx
         names = await anyio.to_thread.run_sync(self._names)
         view = await anyio.to_thread.run_sync(self._reader, args.fenetre, names)
-        return ToolOutput(
-            view.render(),
-            {"application": view.app, "fenetre": view.title, "elements": len(view.elements)},
-            external=True,
-            source=f"fenêtre « {view.title} »",
-        )
+        self._refs.remember(view)
+        return window_output(view)
+
+
+NUMBER = Field(ge=1, le=MAX_ELEMENTS, description="Numéro de l'élément dans lire_fenetre.")
+
+
+class ClickArgs(ToolArgs):
+    numero: int = NUMBER
+    element: str = Field(
+        min_length=1, max_length=120, description="Nom de l'élément, tel que lu (« Supprimer »)."
+    )
+
+
+class WriteArgs(ToolArgs):
+    # Le texte garde ses espaces et retours à la ligne : ajouté à la suite, ils comptent.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    numero: int = NUMBER
+    champ: str = Field(min_length=1, max_length=120, description="Nom du champ, tel que lu.")
+    texte: str = Field(max_length=2000, description="Texte à écrire (vide : vider le champ).")
+    ajouter: bool = Field(
+        default=False, description="Écrire à la suite du texte déjà là, au lieu de le remplacer."
+    )
+
+
+class WindowGesture[A: ToolArgs](Tool[A]):
+    """Ce que cliquer et écrire partagent : la cible revérifiée, la relecture ensuite."""
+
+    level: ClassVar[Level] = Level.AGIR
+    os_control: ClassVar[bool] = True
+
+    def __init__(self, refs: WindowRefs, performer: Performer = act.perform) -> None:
+        self._refs = refs
+        self._perform = performer
+
+    def _where(self) -> str:
+        view = self._refs.view
+        return f" dans « {view.title} » ({view.app})" if view else ""
+
+    async def _do(self, gesture: Callable[[Atspi], None], target: Target, done: str) -> ToolOutput:
+        view = await anyio.to_thread.run_sync(self._perform, gesture, target)
+        self._refs.remember(view)
+        if view is None:
+            return ToolOutput(f"{done} La fenêtre « {target.title} » s'est fermée.")
+        return window_output(view, done)
+
+
+class ClickWindow(WindowGesture[ClickArgs]):
+    name: ClassVar[str] = "cliquer_fenetre"
+    description: ClassVar[str] = (
+        "Clique sur un élément d'une fenêtre lue par lire_fenetre (bouton, case, onglet, "
+        "menu), désigné par son numéro et son nom. Rend la fenêtre relue."
+    )
+    Args: ClassVar[type[ToolArgs]] = ClickArgs
+
+    def describe(self, args: ClickArgs) -> str:
+        return f"Cliquer sur « {args.element} » (n° {args.numero}){self._where()}"
+
+    async def run(self, args: ClickArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        target = self._refs.target(args.numero, args.element)
+        gesture = partial(act.click, target=target)
+        return await self._do(gesture, target, f"Clic sur {target.named()}.")
+
+
+class WriteWindow(WindowGesture[WriteArgs]):
+    name: ClassVar[str] = "ecrire_fenetre"
+    description: ClassVar[str] = (
+        "Écrit dans un champ d'une fenêtre lue par lire_fenetre, désigné par son numéro et "
+        "son nom ; remplace son texte, ou l'ajoute à la suite. Jamais dans un mot de passe "
+        "ni un terminal."
+    )
+    Args: ClassVar[type[ToolArgs]] = WriteArgs
+
+    def describe(self, args: WriteArgs) -> str:
+        how = "à la suite de" if args.ajouter else "en remplaçant le texte de"
+        shown = f"« {clip(args.texte, 60)} »" if args.texte else "rien (vider)"
+        return f"Écrire {shown} {how} « {args.champ} » (n° {args.numero}){self._where()}"
+
+    async def run(self, args: WriteArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        target = self._refs.target(args.numero, args.champ)
+        gesture = partial(act.write, target=target, text=args.texte, append=args.ajouter)
+        return await self._do(gesture, target, f"Texte écrit dans {target.named()}.")
