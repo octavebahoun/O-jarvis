@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
 
 import { EngineClient } from "../lib/engine/client";
+import { createQueryClient } from "../lib/engine/queryClient";
 import { useEngineStore } from "../lib/engine/store";
 import type { StreamState } from "../lib/engine/events";
 
@@ -47,7 +48,8 @@ export function renderScreen(
   },
 ) {
   useEngineStore.setState({ phase, client, stream, error: null, perfProbe: false, events: [] });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Le client de l'app, sans nouvel essai : les tests vivent avec les mêmes règles réseau.
+  const queryClient = createQueryClient({ queries: { retry: false } });
   const router = createMemoryRouter([{ path: "*", element }], { initialEntries: [path] });
   return render(
     <QueryClientProvider client={queryClient}>
