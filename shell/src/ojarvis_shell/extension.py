@@ -100,7 +100,7 @@ async def attach(lent: Lent) -> Added:
         ClickInApp(lent.router, pointer, locator, pointer, lent.screen_mode, grab=screen),
         FilmScreen(filmer, lent.screen_mode),
         EditFile(),
-        # Proposés seulement en mode shell ; journaux et captures dans l'état du moteur.
+        # Partout, comme les autres outils ; journaux et captures dans l'état du moteur.
         RunCommand(lent.home, log_dir=shell_dir, sessions=servers),
         LookAtPage(
             lent.router,

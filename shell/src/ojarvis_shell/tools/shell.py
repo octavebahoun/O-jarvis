@@ -1,8 +1,9 @@
 """Mode shell : lancer une commande dans un dossier et rendre sa sortie.
 
 Le niveau dépend de la commande (`ojarvis_shell.shell.commands`) : une lecture part tout de suite,
-une action attend ta validation, une destruction ta double confirmation. L'outil n'est
-proposé au modèle qu'en mode shell : ouvrir le mode shell est ton accord pour cet outil.
+une action attend ta validation, une destruction ta double confirmation. Proposé partout
+(app, Chrome, voix, Telegram) comme les autres outils : une lecture n'en dit pas plus que
+`lire_fichier`, et les fichiers sensibles restent refusés.
 
 - `bash -c` dans le dossier de la session, sans entrée : une commande qui pose une question
   échoue au lieu de bloquer. Au délai, tout son groupe de processus est arrêté.
@@ -287,7 +288,10 @@ class CommandArgs(ToolArgs):
     dossier: str = Field(
         min_length=1,
         max_length=1000,
-        description="Le dossier où la lancer : celui de la session (chemin absolu ou ~/…).",
+        description=(
+            "Le dossier où la lancer : celui de la session en mode shell, sinon ~ ou le dossier "
+            "voulu (chemin absolu ou ~/…)."
+        ),
     )
     delai_s: int = Field(
         default=60,
@@ -307,7 +311,7 @@ class CommandArgs(ToolArgs):
 class RunCommand(Tool[CommandArgs]):
     name: ClassVar[str] = "executer_commande"
     description: ClassVar[str] = (
-        "Lance une commande dans un terminal, dans le dossier de la session, et rend sa "
+        "Lance une commande dans un terminal, dans le dossier donné, et rend sa "
         "sortie. Le niveau dépend de la commande : lecture (ls, git status, df…) = 1, autre "
         "action = 2, suppression ou arrêt (rm, kill, docker prune…) = 3. Jamais sudo : donne "
         "la commande à l'utilisateur pour qu'il la tape. Pas de commande interactive (elle "
@@ -315,7 +319,7 @@ class RunCommand(Tool[CommandArgs]):
     )
     Args: ClassVar[type[ToolArgs]] = CommandArgs
     level: ClassVar[Level] = Level.AGIR
-    shell_only: ClassVar[bool] = True
+    terminal_tool: ClassVar[bool] = True
 
     def __init__(
         self,

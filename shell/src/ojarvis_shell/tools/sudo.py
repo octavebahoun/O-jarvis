@@ -86,7 +86,7 @@ class ProposeAdmin(Tool[AdminArgs]):
     )
     Args: ClassVar[type[ToolArgs]] = AdminArgs
     level: ClassVar[Level] = Level.LIRE
-    shell_only: ClassVar[bool] = True
+    terminal_tool: ClassVar[bool] = True
 
     def describe(self, args: AdminArgs) -> str:
         return f"Proposer « {args.commande} », que tu lances toi-même"
@@ -95,7 +95,8 @@ class ProposeAdmin(Tool[AdminArgs]):
         command = args.commande.strip()
         level = admin_level(command, home=ctx.home)
         return ToolOutput(
-            "Proposée : l'utilisateur la lance lui-même s'il le veut, et sa sortie te reviendra "
-            "avec son prochain message. Attends-la.",
+            "Proposée : l'utilisateur la lance lui-même s'il le veut (hors du terminal, il "
+            "n'a pas de bouton : écris-lui la commande dans ta réponse, prête à copier), et sa "
+            "sortie te reviendra avec son prochain message. Attends-la.",
             {"sudo": {"command": command, "level": int(level), "why": args.pourquoi}},
         )
