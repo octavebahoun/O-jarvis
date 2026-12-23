@@ -5,8 +5,9 @@
   utiliser un cookie : niveau 2. Une page anonyme piégée n'a donc jamais tes sessions.
 - Tout le trafic passe par un proxy de garde (`proxy.py`) : seules les adresses publiques
   sont joignables, redirections comprises (pas le moteur, la box ni le réseau local).
-- On lit le texte visible et la liste des boutons, liens et champs ; on agit en les
-  désignant par leur nom, comme on le dirait à quelqu'un.
+- On lit le texte visible et la liste numérotée des boutons, liens et champs ; on agit en
+  les désignant par leur nom, comme on le dirait à quelqu'un, ou par leur numéro quand deux
+  portent le même nom (le nom est alors revérifié : `refs.py`).
 - Connexion : une fenêtre visible où tu te connectes toi-même ; Jarvis ne tape jamais
   un mot de passe ni un numéro de carte.
 - Voir Jarvis agir (#34) : la page est filmée pour l'app (`live.py`), et l'option
@@ -18,27 +19,32 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import anyio.to_thread
 
+from ojarvis.browser.files import Saved, attach, fetch, file_target, go_to_file
+from ojarvis.browser.gestures import check, choose
 from ojarvis.browser.live import LiveView
 from ojarvis.browser.login import _LoginWindow, install_chromium
 from ojarvis.browser.page import (
-    _ELEMENTS_SCRIPT,
     _LINKS_SCRIPT,
     _PROTECTED_FIELD_JS,
+    _SCREEN_TEXT_JS,
     _TABLES_SCRIPT,
-    MAX_ELEMENTS,
+    _TEXT_FIELD_JS,
     MAX_LINKS,
     MAX_TEXT,
     PageView,
+    _by_name,
+    _field_by_name,
     _settle,
     _signature,
-    _single,
 )
 from ojarvis.browser.proxy import GuardProxy
+from ojarvis.browser.refs import ElementRefs
 from ojarvis.browser.vault import CookieVault, State, in_domain
 from ojarvis.core.errors import ConflictError, InvalidInputError, NotFoundError, UnavailableError
 from ojarvis.core.logs import get_logger
@@ -60,8 +66,13 @@ class BrowserSession:
         proxy: GuardProxy | None = None,
         visible: Callable[[], bool] = lambda: False,
         live: LiveView | None = None,
+        downloads: Path | None = None,
     ) -> None:
         self._vault = vault
+        #: `Téléchargements/Jarvis` ; sans lui, rien n'est téléchargé.
+        self._downloads = downloads
+        #: Vrai le temps de `navigateur_telecharger` : tout autre téléchargement est annulé.
+        self._expecting = False
         #: Chromium en fenêtre (option « Montrer le navigateur »), relu à chaque lancement.
         self._visible = visible
         self._headless: bool | None = None
@@ -74,6 +85,8 @@ class BrowserSession:
         self._contexts: dict[bool, Any] = {}
         self._page: Any = None
         self._page_identity = False
+        #: Les éléments numérotés de la dernière lecture de la page.
+        self._refs = ElementRefs()
         self._lock = asyncio.Lock()
         # Proxy de garde partagé avec les autres outils web (sinon, le sien).
         self._proxy = proxy or GuardProxy(allowed_hosts=allowed_hosts)
@@ -147,7 +160,7 @@ class BrowserSession:
             locale="fr-FR",
             timezone_id="Europe/Paris",
             viewport={"width": 1280, "height": 900},
-            accept_downloads=False,
+            accept_downloads=True,  # puis annulés, sauf par navigateur_telecharger
             service_workers="block",
         )
         context.set_default_timeout(ACTION_TIMEOUT_MS)
@@ -156,8 +169,17 @@ class BrowserSession:
 
     def _adopt(self, page: Any) -> None:
         """Une page ouverte par un clic (nouvel onglet) devient la page courante."""
+        page.on("download", self._stray)
         if self._page is not None and page.context == self._page.context:
             self._page = page
+
+    async def _stray(self, download: Any) -> None:
+        """Un téléchargement que tu n'as pas validé (une page qui en lance un seule) : annulé."""
+        if not self._expecting:
+            with contextlib.suppress(Exception):
+                await download.cancel()
+            with contextlib.suppress(Exception):  # un petit fichier a pu finir : on l'efface
+                await download.delete()
 
     async def change_vault[T](self, change: Callable[[], T]) -> T:
         """Modifie le coffre (import, révocation, connexion) sans course avec une page en
@@ -218,33 +240,57 @@ class BrowserSession:
 
     # ------------------------------------------------------------------ lecture
 
-    async def _view(self, page: Any) -> PageView:
+    async def _view(self, page: Any, *, screen: bool = False) -> PageView:
+        """La page lue : son texte depuis le haut, ou (`screen`, après un défilement) celui de
+        l'écran et des deux suivants, avec la position dans la page."""
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("domcontentloaded", timeout=ACTION_TIMEOUT_MS)
         title = await page.title()
-        # innerText : le texte affiché seulement (un texte masqué en CSS n'y entre pas).
-        text = await page.locator("body").inner_text(timeout=ACTION_TIMEOUT_MS)
-        text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        if len(text) > MAX_TEXT:
-            text = text[:MAX_TEXT] + "\n[…page tronquée]"
-        elements = await page.evaluate(_ELEMENTS_SCRIPT, MAX_ELEMENTS)
-        return PageView(title, page.url, text, list(elements), self._page_identity)
+        position = ""
+        if screen:
+            seen = await page.evaluate(_SCREEN_TEXT_JS, MAX_TEXT)
+            text = seen["text"]
+            position = (
+                "bas de la page atteint" if seen["end"] else f"{seen['percent']} % de la page"
+            )
+        else:
+            # innerText : le texte affiché seulement (un texte masqué en CSS n'y entre pas).
+            text = await page.locator("body").inner_text(timeout=ACTION_TIMEOUT_MS)
+            text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+            if len(text) > MAX_TEXT:
+                text = text[:MAX_TEXT] + "\n[…page tronquée : fais-la défiler pour la suite]"
+        elements = await self._refs.capture(page)
+        return PageView(title, page.url, text, list(elements), self._page_identity, position)
 
-    async def goto(self, url: str) -> PageView:
+    async def _page_for(self, url: str) -> tuple[str, Any]:
+        """L'adresse vérifiée et la page du bon contexte (anonyme, ou avec tes cookies)."""
         target = await check_public_url(url, allowed_hosts=self._allowed_hosts)
         identity = self.uses_identity(target)
+        context = await self._context(identity)
+        if self._page is None or self._page.is_closed() or self._page_identity != identity:
+            if self._page is not None and not self._page.is_closed():
+                with contextlib.suppress(Exception):
+                    await self._page.close()
+            self._page = await context.new_page()
+            self._page_identity = identity
+        return target, self._page
+
+    async def goto(self, url: str) -> PageView:
         async with self._lock:
-            context = await self._context(identity)
-            if self._page is None or self._page.is_closed() or self._page_identity != identity:
-                if self._page is not None and not self._page.is_closed():
-                    with contextlib.suppress(Exception):
-                        await self._page.close()
-                self._page = await context.new_page()
-                self._page_identity = identity
+            target, page = await self._page_for(url)
             await self._watch()  # on voit la page se charger
-            await self._page.goto(
-                target, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
-            )
+            try:
+                await page.goto(
+                    target, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
+                )
+            except Exception as exc:
+                if "Download is starting" not in str(exc):
+                    raise
+                raise InvalidInputError(
+                    "Cette adresse est un fichier, pas une page : télécharge-le avec "
+                    "navigateur_telecharger.",
+                    code="is_a_download",
+                ) from None
             await _settle(self._page)
             view = await self._view(self._page)
             await self._persist()
@@ -272,55 +318,138 @@ class BrowserSession:
 
     # ------------------------------------------------------------------ actions
 
-    async def click(self, target: str) -> PageView:
+    async def click(self, target: str, ref: int | None = None) -> PageView:
+        """Clique sur un bouton ou un lien : par son numéro (`ref`, son nom revérifié) ou,
+        sans numéro, par son nom seul s'il n'y a pas de doute."""
         async with self._lock:
             page = self._require_page()
-            candidates = (
-                page.get_by_role("button", name=target, exact=True),
-                page.get_by_role("link", name=target, exact=True),
-                page.get_by_role("button", name=target),
-                page.get_by_role("link", name=target),
-                page.get_by_text(target, exact=True),
-            )
             await self._watch()
-            for locator in candidates:
-                element = await _single(locator, same_link=True)
-                if element is not None:
-                    before = await _signature(page)
-                    await element.click()
-                    with contextlib.suppress(Exception):
-                        await self._page.wait_for_load_state(
-                            "domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
-                        )
-                    await _settle(self._page, before=before)
-                    view = await self._view(self._page)
-                    await self._persist()
-                    await self._watch()  # un clic a pu ouvrir un nouvel onglet
-                    return view
-            raise NotFoundError(f"Élément « {target} » introuvable (ou ambigu) sur la page.")
+            if ref is not None:
+                element = await self._refs.find(page, ref, target)
+            else:
+                element = await _by_name(page, target)
+            before = await _signature(page)
+            await element.click()
+            return await self._after_action(before)
 
-    async def fill(self, field_name: str, value: str) -> PageView:
+    async def press(self, key: str, target: str | None = None, ref: int | None = None) -> PageView:
+        """Appuie sur une touche : sur l'élément n° `ref` (son nom `target` revérifié), ou là
+        où se trouve le curseur de la page. Entrée peut envoyer un formulaire : on attend la
+        page suivante comme après un clic."""
         async with self._lock:
             page = self._require_page()
-            candidates = (
-                page.get_by_label(field_name, exact=True),
-                page.get_by_label(field_name),
-                page.get_by_placeholder(field_name),
-                page.get_by_role("textbox", name=field_name),
+            await self._watch()
+            before = await _signature(page)
+            if ref is not None:
+                element = await self._refs.find(page, ref, target or "")
+                await element.press(key)
+            else:
+                await page.keyboard.press(key)
+            return await self._after_action(before)
+
+    async def choose(self, target: str, value: str, ref: int | None = None) -> PageView:
+        """Choisit une option d'une liste déroulante (désignée par son nom, ou son numéro)."""
+        async with self._lock:
+            page = self._require_page()
+            element = await self._element(page, target, ref)
+            await self._watch()
+            before = await _signature(page)
+            await choose(element, value)
+            return await self._after_action(before)
+
+    async def check(self, target: str, checked: bool, ref: int | None = None) -> PageView:
+        """Coche ou décoche une case, ou choisit un bouton radio."""
+        async with self._lock:
+            page = self._require_page()
+            element = await self._element(page, target, ref)
+            await self._watch()
+            before = await _signature(page)
+            await check(element, checked)
+            return await self._after_action(before)
+
+    async def scroll(self, down: bool) -> PageView:
+        """Fait défiler d'un écran ; une page qui charge la suite au défilement a le temps de
+        l'ajouter. Le texte rendu est celui de l'écran où l'on arrive."""
+        async with self._lock:
+            page = self._require_page()
+            await self._watch()
+            before = await _signature(page)
+            await page.evaluate(
+                "(d) => window.scrollBy({top: d * window.innerHeight * 0.9})", 1 if down else -1
             )
-            for locator in candidates:
-                field = await _single(locator)
-                if field is not None:
-                    if await field.evaluate(_PROTECTED_FIELD_JS):
-                        raise InvalidInputError(
-                            "Jarvis ne saisit ni mot de passe ni carte bancaire : connecte-toi "
-                            "toi-même (Réglages > Navigateur).",
-                            code="secret_field",
-                        )
-                    await self._watch()
-                    await field.fill(value)
-                    return await self._view(page)
-            raise NotFoundError(f"Champ « {field_name} » introuvable (ou ambigu) sur la page.")
+            await _settle(page, before=before)
+            return await self._view(page, screen=True)
+
+    # ------------------------------------------------------------------ fichiers
+
+    async def download(self, target: str | None, ref: int | None, url: str | None) -> Saved:
+        """Télécharge par un clic sur un lien ou un bouton de la page (son nom, ou son
+        numéro), ou en allant à l'adresse d'un fichier ; le range dans Téléchargements/Jarvis."""
+        if self._downloads is None:
+            raise InvalidInputError("Les téléchargements sont coupés.", code="downloads_off")
+        async with self._lock:
+            if url is not None:
+                address, page = await self._page_for(url)
+            else:
+                page = self._require_page()
+                element = await self._element(page, target or "", ref, field=False)
+            await self._watch()
+            self._expecting = True
+            try:
+                if url is not None:
+                    return await fetch(page, lambda: go_to_file(page, address), self._downloads)
+                return await fetch(page, element.click, self._downloads)
+            finally:
+                self._expecting = False
+
+    async def upload(self, target: str, ref: int | None, path: Path) -> PageView:
+        """Joint un fichier de ton PC par un champ de fichier ou le bouton qui le choisit."""
+        async with self._lock:
+            page = self._require_page()
+            finding = (
+                file_target(page, target) if ref is None else self._refs.find(page, ref, target)
+            )
+            element = await finding
+            await self._watch()
+            before = await _signature(page)
+            await attach(page, element, path)
+            return await self._after_action(before)
+
+    async def _element(self, page: Any, target: str, ref: int | None, *, field: bool = True) -> Any:
+        if ref is not None:
+            return await self._refs.find(page, ref, target)
+        return await (_field_by_name if field else _by_name)(page, target)
+
+    async def _after_action(self, before: str | None) -> PageView:
+        """Après un geste : la page qui se charge, puis celle qui se dessine, puis sa lecture."""
+        with contextlib.suppress(Exception):
+            await self._page.wait_for_load_state("domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        await _settle(self._page, before=before)
+        view = await self._view(self._page)
+        await self._persist()
+        await self._watch()  # un geste a pu ouvrir un nouvel onglet
+        return view
+
+    async def fill(self, field_name: str, value: str, ref: int | None = None) -> PageView:
+        async with self._lock:
+            page = self._require_page()
+            if ref is not None:
+                field = await self._refs.find(page, ref, field_name)
+                if not await field.evaluate(_TEXT_FIELD_JS):
+                    raise InvalidInputError(
+                        f"L'élément n° {ref} n'est pas un champ où écrire.", code="not_a_field"
+                    )
+            else:
+                field = await _field_by_name(page, field_name)
+            if await field.evaluate(_PROTECTED_FIELD_JS):
+                raise InvalidInputError(
+                    "Jarvis ne saisit ni mot de passe ni carte bancaire : connecte-toi "
+                    "toi-même (Réglages > Navigateur).",
+                    code="secret_field",
+                )
+            await self._watch()
+            await field.fill(value)
+            return await self._view(page)
 
     # ------------------------------------------------------------------ connexion
 

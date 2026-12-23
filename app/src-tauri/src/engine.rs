@@ -113,6 +113,18 @@ pub struct EngineCommand {
     pub env: Vec<(String, String)>,
 }
 
+/// Le moteur des sources du dépôt : celui de `shell/` s'il est installé (il contient le
+/// moteur et O-jarvis Shell : mode shell, Jarvis dans Chrome, clics), sinon celui
+/// d'`engine/`. Sans cela, le développement perdait le Shell sans rien dire.
+pub fn sources_dir(repo: &Path) -> PathBuf {
+    let shell = repo.join("shell");
+    if shell.join(".venv").join("bin").join("python").is_file() {
+        shell
+    } else {
+        repo.join("engine")
+    }
+}
+
 /// Ordre de recherche : moteur empaqueté, dossier imposé, puis sources du dépôt.
 pub fn resolve_command(
     resource_dir: Option<&Path>,
@@ -136,7 +148,7 @@ pub fn resolve_command(
     }
     let source_dir = match engine_dir_env {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine")),
+        _ => sources_dir(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))),
     };
     let python = source_dir.join(".venv").join("bin").join("python");
     if python.is_file() {

@@ -11,6 +11,7 @@ from pathlib import Path
 from ojarvis.tools.base import Level
 from ojarvis.tools.guards import BlockedTargetError
 
+from ojarvis_shell.shell.git_config import runs_programs
 from ojarvis_shell.shell.sensitive import _check_sensitive, _expand, _holds_secrets
 from ojarvis_shell.shell.verdict import Special, Verdict, _highest, _skip_options, _sub
 
@@ -27,10 +28,32 @@ GIT_BRANCH_LIST = frozenset({"-a", "-r", "-v", "-vv", "--list", "--show-current"
 GIT_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"})
 
 
+def _option(head: list[str], name: str) -> str | None:
+    """La valeur d'une option de git avant la sous-commande (« -C dir », « --git-dir=x »)."""
+    value = None
+    for index, word in enumerate(head):
+        if word == name and index + 1 < len(head):
+            value = head[index + 1]
+        elif word.startswith(name + "="):
+            value = word.split("=", 1)[1]
+    return value
+
+
+def _repo_runs_programs(head: list[str], cwd: Path) -> str | None:
+    """La config du dépôt visé (dossier courant, « -C », « --git-dir ») lance-t-elle un
+    programme ? Elle le ferait même pour un `git status`."""
+    folder = cwd
+    moved = _option(head, "-C")
+    if moved is not None:
+        folder = cwd / Path(moved).expanduser()
+    given = _option(head, "--git-dir")
+    return runs_programs(folder, folder / Path(given).expanduser() if given else None)
+
+
 def _git(  # noqa: PLR0911, PLR0912 - une table de décision, lue de haut en bas
     name: str, args: list[str], cwd: Path, home: Path, depth: int
 ) -> Verdict:
-    del name, cwd, home, depth
+    del name, home, depth
     after = _skip_options(args, GIT_OPTIONS)
     head = args[: len(args) - len(after)]
     sub, rest = (after[0], after[1:]) if after else ("", [])
@@ -47,6 +70,9 @@ def _git(  # noqa: PLR0911, PLR0912 - une table de décision, lue de haut en bas
     if sub in GIT_READ:
         if any(a.startswith(("--output", "--open-files-in-pager", "-O")) for a in rest):
             return Verdict(Level.AGIR, f"git {sub} écrit un fichier ou lance un programme")
+        risky = sub not in ("", "help", "version") and _repo_runs_programs(head, cwd)
+        if risky:
+            return Verdict(Level.AGIR, f"git {sub} : {risky}")
         return Verdict(Level.LIRE, f"git {sub or '--version'} lit")
     if sub == "clean":
         if flags & {"-n", "--dry-run"}:
@@ -292,6 +318,24 @@ def _man(name: str, args: list[str], cwd: Path, home: Path, depth: int) -> Verdi
 
 
 
+def _tree(name: str, args: list[str], cwd: Path, home: Path, depth: int) -> Verdict:
+    """tree lit, sauf « -o fichier » (il l'écrase) et « -R » (il écrit 00Tree.html partout)."""
+    del cwd, home, depth
+    for arg in args:
+        short = arg.startswith("-") and not arg.startswith("--")
+        if short and {"o", "R"} & set(arg[1:]):
+            return Verdict(Level.AGIR, f"{name} {arg} écrit un fichier")
+    return Verdict(Level.LIRE, f"{name} lit")
+
+
+def _history(name: str, args: list[str], cwd: Path, home: Path, depth: int) -> Verdict:
+    """« history » ou « history 20 » lit ; une option (-w fichier, -c, -d…) écrit ou efface."""
+    del cwd, home, depth
+    if any(a.startswith("-") for a in args):
+        return Verdict(Level.AGIR, f"{name} {args[0]} écrit ou efface un historique")
+    return Verdict(Level.LIRE, f"{name} lit")
+
+
 def _sort(name: str, args: list[str], cwd: Path, home: Path, depth: int) -> Verdict:
     """sort lit, sauf « -o fichier » (il l'écrit) et « --compress-program » (il le lance)."""
     del cwd, home, depth
@@ -337,6 +381,8 @@ SPECIAL: dict[str, Special] = {
     "crontab": _crontab,
     "ip": _ip,
     "sort": _sort,
+    "tree": _tree,
+    "history": _history,
     "uniq": _output_file(
         frozenset({"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"})
     ),

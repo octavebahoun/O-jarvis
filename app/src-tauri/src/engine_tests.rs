@@ -66,6 +66,18 @@ fn engine_from_sources_reads_the_repository_dotenv() {
 }
 
 #[test]
+fn sources_prefer_the_shell_venv_when_it_is_installed() {
+    let repo = std::env::temp_dir().join(format!("ojarvis-repo-{}", std::process::id()));
+    std::fs::create_dir_all(repo.join("engine")).unwrap();
+    assert_eq!(sources_dir(&repo), repo.join("engine"));
+    let bin = repo.join("shell").join(".venv").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("python"), b"").unwrap();
+    assert_eq!(sources_dir(&repo), repo.join("shell"));
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
 fn missing_engine_is_a_clear_error() {
     let error = resolve_command(None, Some("/chemin/inexistant"), false).unwrap_err();
     assert!(error.contains("moteur introuvable"));

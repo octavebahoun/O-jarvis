@@ -36,6 +36,7 @@ from ojarvis.browser.cookies import (
     read_cookies_many,
     safe_storage_password,
 )
+from ojarvis.browser.files import download_dir
 from ojarvis.browser.live import LiveView
 from ojarvis.browser.proxy import GuardProxy
 from ojarvis.browser.session import BrowserSession
@@ -100,6 +101,7 @@ class BrowserAccess:
             proxy=proxy,
             visible=visible,
             live=LiveView(self._frame_ready),
+            downloads=download_dir(home),
         )
 
     async def _frame_ready(self, seq: int, url: str) -> None:

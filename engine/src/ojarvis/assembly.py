@@ -220,6 +220,7 @@ async def _assemble_actions(  # noqa: PLR0917 - un assemblage, pas une logique
             *integration_tools(integrations),
             *desktop_tools(router, screen_vision, images=images),
         ],
+        home=user_home,
     )
     # Jarvis s'étend : les skills actifs apportent leurs outils, testés en bac à sable.
     skills = SkillService(SkillStore(db), SkillRunner(sandbox), tools, bus)
@@ -248,6 +249,10 @@ async def _assemble_actions(  # noqa: PLR0917 - un assemblage, pas une logique
             tracer=tracer,
         )
     )
+    if added is None:
+        # Sans lui : ni mode shell, ni actions dans Chrome (le panneau lit la page, sans plus).
+        # En développement, c'est souvent `shell/.venv` qui manque (scripts/install-dev.sh).
+        log.warning("shell_absent", detail="O-jarvis Shell n'est pas installé dans ce moteur")
 
     def tool_context() -> ToolContext:
         return ToolContext(

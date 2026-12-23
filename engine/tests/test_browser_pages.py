@@ -8,7 +8,7 @@ import threading
 from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, get_args
 
 import httpx
 import pytest
@@ -16,8 +16,17 @@ import pytest
 from ojarvis.browser.session import BrowserSession
 from ojarvis.browser.vault import CookieVault
 from ojarvis.core.errors import ConflictError, InvalidInputError, NotFoundError
-from ojarvis.tools.base import Level, ToolContext
-from ojarvis.tools.browser import BrowserClick, BrowserFill, BrowserOpen, BrowserRead
+from ojarvis.tools.base import InvalidToolArgumentsError, Level, ToolContext
+from ojarvis.tools.browser import (
+    KEYS,
+    BrowserClick,
+    BrowserFill,
+    BrowserKey,
+    BrowserOpen,
+    BrowserRead,
+    Key,
+)
+from ojarvis.tools.browser_fields import BrowserCheck, BrowserChoose, BrowserScroll
 
 
 class Site(BaseHTTPRequestHandler):
@@ -50,6 +59,39 @@ class Site(BaseHTTPRequestHandler):
                 f"<title>Qui</title><p>Cookies reçus : {self.headers.get('Cookie') or 'aucun'}</p>"
             ),
             # Une app web : un clic change l'adresse sans recharger, la page arrive après.
+            # Deux « Ajouter » : seul le numéro les distingue.
+            "/panier": (
+                "<title>Panier</title><p id=etat>Panier vide</p>"
+                "<div>Thé vert <button onclick=\"etat.innerText='Ajouté : thé vert'\">Ajouter"
+                "</button></div><div>Thé noir <button id=noir "
+                "onclick=\"etat.innerText='Ajouté : thé noir'\">Ajouter</button></div>"
+                "<label>Note <input name=note></label>"
+            ),
+            # Une recherche sans bouton : seule la touche Entrée l'envoie.
+            "/sans-bouton": (
+                "<title>Recherche</title><input aria-label=Recherche id=q "
+                "onkeydown=\"if (event.key === 'Enter') location = '/trouve?q=' + q.value\">"
+                "<dialog open id=d onkeydown=\"if (event.key === 'Escape') d.close()\">"
+                "<p>Accepter les cookies ?</p></dialog>"
+            ),
+            "/formulaire": (
+                "<title>Commande</title><p id=etat>Rien</p>"
+                "<label>Pays <select id=pays onchange=\"etat.innerText='Pays : ' + this.value\">"
+                "<option>France</option><option>Belgique</option><option>Côte d'Ivoire</option>"
+                "</select></label>"
+                "<label><input type=checkbox id=cgv> J'accepte les conditions</label>"
+                "<label><input type=radio name=l checked> Standard</label>"
+                "<label><input type=radio name=l> Express</label>"
+            ),
+            # Un fil qui charge la suite au défilement, trois fois, puis s'arrête.
+            "/fil": (
+                "<title>Fil</title><main id=f></main><script>"
+                "let lot = 0; const more = () => { lot += 1; for (let i = 1; i <= 10; i++) {"
+                "const p = document.createElement('p'); p.style.height = '300px';"
+                "p.innerText = `Lot ${lot}, message ${i}`; f.append(p); } };"
+                "more(); addEventListener('scroll', () => { if (lot < 3 && innerHeight + scrollY"
+                " >= document.body.scrollHeight - 400) setTimeout(more, 300); });</script>"
+            ),
             "/app": (
                 "<title>Accueil</title><nav><a href='/blog'>Blog</a> <a href='/aide'>Aide</a>"
                 "</nav><main id=m><p>Bienvenue sur la page d'accueil.</p>"
@@ -101,7 +143,7 @@ async def test_reading_filling_and_clicking_a_local_page(browser: Any, site: int
     assert view.title == "Boutique"
     assert "Boutique de test" in view.text
     assert "Texte caché" not in view.text  # seul le texte affiché est lu
-    assert {"kind": "bouton", "label": "Chercher"} in view.elements
+    assert {"ref": 2, "kind": "bouton", "label": "Chercher"} in view.elements
     _, tables = await session.tables()
     assert tables == [[["Thé", "Prix"], ["Vert", "4 €"]]]
     _, links = await session.links()
@@ -129,6 +171,137 @@ async def test_a_click_in_a_web_app_waits_for_the_new_page(browser: Any, site: i
     await session.goto(f"http://127.0.0.1:{site}/app")
     with pytest.raises(NotFoundError, match="ambigu"):
         await session.click("Aide")  # deux « Aide » vers deux pages : Jarvis ne devine pas
+
+
+async def test_numbered_elements_tell_twins_apart_and_are_checked_before_acting(
+    browser: Any, site: int
+) -> None:
+    session, _, _ = browser
+    view = await session.goto(f"http://127.0.0.1:{site}/panier")
+    assert "- [1] bouton « Ajouter »\n- [2] bouton « Ajouter »" in view.render()
+    with pytest.raises(NotFoundError, match="numéro"):
+        await session.click("Ajouter")  # deux « Ajouter » : le nom seul ne suffit pas
+    after = await session.click("ajouter", ref=2)  # casse et accents ne comptent pas
+    assert "Ajouté : thé noir" in after.text
+    with pytest.raises(NotFoundError, match="est « Ajouter », pas « Supprimer »"):
+        await session.click("Supprimer", ref=1)
+    with pytest.raises(InvalidInputError, match="pas un champ"):
+        await session.fill("Ajouter", "x", ref=1)
+    note = next(e["ref"] for e in after.elements if e["label"] == "Note")
+    assert (await session.fill("Note", "pour demain", ref=note)).url.endswith("/panier")
+    # La page change après la lecture : le n° 2 s'appelle maintenant « Supprimer ».
+    await session._page.evaluate(
+        "() => { document.getElementById('noir').innerText = 'Supprimer'; }"
+    )
+    with pytest.raises(NotFoundError, match="est « Supprimer », pas « Ajouter »"):
+        await session.click("Ajouter", ref=2)
+    await session._page.evaluate("() => document.getElementById('noir').remove()")
+    with pytest.raises(NotFoundError, match="n'est plus dans la page"):
+        await session.click("Supprimer", ref=2)
+    with pytest.raises(NotFoundError, match="Pas d'élément n° 40"):
+        await session.click("Ajouter", ref=40)
+    # Une autre page : les numéros de l'ancienne ne valent plus rien.
+    await session.goto(f"http://127.0.0.1:{site}/app")
+    session._page = await session._contexts[False].new_page()
+    with pytest.raises(NotFoundError, match="ne valent plus"):
+        await session.click("Blog", ref=1)
+
+
+async def test_enter_sends_a_search_that_has_no_button(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    ctx = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, home=Path("/"))
+    key = BrowserKey(session)
+    view = await session.goto(f"http://127.0.0.1:{site}/sans-bouton")
+    search = next(e["ref"] for e in view.elements if e["label"] == "Recherche")
+    await session.fill("Recherche", "thé blanc", ref=search)
+    enter = key.parse({"touche": "Entrée", "element": "Recherche", "numero": search})
+    assert key.level_for(enter) == Level.AGIR  # Entrée envoie : à valider
+    assert (
+        key.describe(enter)
+        == f"Appuyer sur Entrée sur « Recherche » (n° {search}) dans la page ouverte"
+    )
+    sent = await key.run(enter, ctx)
+    assert sent.data["url"].endswith("/trouve?q=th%C3%A9%20blanc")
+    assert "Touche Entrée appuyée." in sent.text
+
+
+async def test_escape_closes_a_window_and_keys_are_a_closed_list(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    key = BrowserKey(session)
+    await session.goto(f"http://127.0.0.1:{site}/sans-bouton")
+    await session._page.focus("#d")
+    escape = key.parse({"touche": "Échap"})
+    assert key.level_for(escape) == Level.LIRE  # se déplacer ou fermer n'agit pas
+    assert key.describe(escape) == "Appuyer sur Échap dans la page ouverte"
+    view = await session.press(KEYS[escape.touche])
+    assert "Accepter les cookies" not in view.text
+    assert set(get_args(Key)) == set(KEYS)
+    with pytest.raises(InvalidToolArgumentsError):
+        key.parse({"touche": "Ctrl+W"})  # pas de raccourci libre
+    with pytest.raises(InvalidToolArgumentsError, match="nom et son numéro"):
+        key.parse({"touche": "Entrée", "element": "Recherche"})
+    with pytest.raises(InvalidToolArgumentsError, match="nom et son numéro"):
+        key.parse({"touche": "Entrée", "numero": 1})
+
+
+async def test_lists_and_boxes_are_shown_checked_and_changed(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    ctx = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, home=Path("/"))
+    chooser, checker = BrowserChoose(session), BrowserCheck(session)
+    view = await session.goto(f"http://127.0.0.1:{site}/formulaire")
+    lines = view.render()
+    assert "[1] liste « Pays » (choisi : France ; choix : France, Belgique, Côte d'Ivoire)" in lines
+    assert "[2] case « J'accepte les conditions » (non cochée)" in lines
+    assert "[3] choix « Standard » (cochée)" in lines
+    pick = chooser.parse({"element": "Pays", "valeur": "cote d'ivoire", "numero": 1})
+    assert chooser.level_for(pick) == Level.AGIR
+    assert chooser.describe(pick) == "Choisir « cote d'ivoire » dans la liste « Pays » (n° 1)"
+    chosen = await chooser.run(pick, ctx)
+    assert "Pays : Côte d'Ivoire" in chosen.text  # la page a vu le changement
+    with pytest.raises(InvalidInputError, match="n'est pas dans la liste"):
+        await session.choose("Pays", "Japon")
+    with pytest.raises(InvalidInputError, match="pas une liste"):
+        await session.choose("J'accepte les conditions", "France")
+    box = checker.parse({"element": "J'accepte les conditions", "numero": 2})
+    assert (
+        checker.describe(box) == "Cocher « J'accepte les conditions » (n° 2) dans la page ouverte"
+    )
+    assert "« J'accepte les conditions » (cochée)" in (await checker.run(box, ctx)).text
+    off = await session.check("J'accepte les conditions", False)
+    assert "« J'accepte les conditions » (non cochée)" in off.render()
+    express = await session.check("Express", True)
+    assert "« Standard » (non cochée)" in express.render()
+    with pytest.raises(InvalidInputError, match="radio ne se décoche pas"):
+        await session.check("Express", False)
+    with pytest.raises(InvalidInputError, match="pas une case"):
+        await session.check("Pays", True)
+
+
+async def test_scrolling_reads_a_long_feed_to_its_end(browser: Any, site: int) -> None:
+    session, _, _ = browser
+    ctx = ToolContext(http=cast(httpx.AsyncClient, None), secret=lambda _: None, home=Path("/"))
+    scroller = BrowserScroll(session)
+    down = scroller.parse({})
+    assert scroller.level_for(down) == Level.LIRE
+    assert scroller.describe(down) == "Faire défiler la page vers le bas"
+    await session.goto(f"http://127.0.0.1:{site}/fil")
+    first = await scroller.run(down, ctx)
+    assert "Position : " in first.text
+    assert "Lot 1, message 1\n" not in first.text  # on lit l'écran où l'on est arrivé
+    view = first
+    for _ in range(40):
+        if "bas de la page atteint" in view.text:
+            break
+        view = await scroller.run(down, ctx)
+    assert "Position : bas de la page atteint" in view.text
+    assert "Lot 3, message 10" in view.text  # la suite chargée au défilement est lue
+    bottom = await session.scroll(down=True)  # déjà en bas : on y reste
+    assert bottom.position == "bas de la page atteint"
+    up = await session.scroll(down=False)
+    assert "bas de la page atteint" not in up.render()
+    top = bottom.text.splitlines()[0]
+    assert up.text.splitlines()[0] != top  # on est remonté d'un écran
+    assert top in up.text
 
 
 async def test_a_redirect_to_a_private_address_is_blocked(browser: Any, site: int) -> None:
@@ -165,7 +338,7 @@ async def test_browser_tools_and_their_levels(browser: Any, site: int) -> None:
     out = await opener.run(args, ctx)
     assert out.external
     assert out.source == url
-    assert "- bouton « Chercher »" in out.text
+    assert "- [2] bouton « Chercher »" in out.text
     links = await reader.run(reader.parse({"quoi": "liens"}), ctx)
     assert f"Qui suis-je → http://127.0.0.1:{site}/qui" in links.text
     tables = await reader.run(reader.parse({"quoi": "tableaux"}), ctx)
@@ -183,6 +356,10 @@ async def test_browser_tools_and_their_levels(browser: Any, site: int) -> None:
         clicker.describe(clicker.parse({"element": "Chercher"}))
         == "Cliquer sur « Chercher » dans la page ouverte"
     )
+    twin = clicker.parse({"element": "Ajouter", "numero": 2})
+    assert clicker.describe(twin) == "Cliquer sur « Ajouter » (n° 2) dans la page ouverte"
+    note = filler.parse({"champ": "Note", "valeur": "x", "numero": 3})
+    assert filler.describe(note) == "Écrire « x » dans le champ « Note » (n° 3)"
     granted.add("127.0.0.1")
     assert opener.level_for(args) == Level.AGIR
     assert "avec ta session" in opener.describe(args)
