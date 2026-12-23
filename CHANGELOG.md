@@ -4,6 +4,9 @@ Format inspiré de « Keep a Changelog ». Le détail de chaque évolution est d
 
 ## Non publié
 
+### Sécurité
+- Trois commandes qui avaient l'air de lire partaient sans validation : `tree -o fichier` (ou `-R`) écrasait un fichier ; `history -w fichier` le vidait ; `git status`, `log`, `diff` ou `show` lançaient le programme déclaré dans la config d'un dépôt piégé (`core.fsmonitor`, filtres, `textconv`, `diff.external`, pager, `include`), par exemple un projet reçu en archive. Elles attendent maintenant ta validation. Les historiques de terminal et de consoles (`.bash_history`, `.zsh_history`…) sont des fichiers sensibles : une clé tapée un jour y reste.
+
 ### Ajouté
 - Le navigateur de Jarvis télécharge et joint des fichiers (#94), à valider comme un clic et écrits au journal. `navigateur_telecharger` : par un lien ou un bouton de la page, ou à l'adresse du fichier, dans `Téléchargements/Jarvis` (le nom du dossier suit la langue du bureau), 100 Mo au plus ; un nom déjà pris n'écrase rien, le nom donné par le site est nettoyé (ni chemin ni fichier caché). Le fichier n'est jamais ouvert : Jarvis dit son nom, sa taille et son type. Une page qui lance un téléchargement toute seule est annulée. `navigateur_envoyer_fichier` : joint le fichier que tu désignes, par un champ de fichier ou le bouton qui le choisit, sans envoyer le formulaire ; jamais un dossier sensible (clés, coffre d'O-jarvis, .env) ; la validation montre le chemin et la taille. La vue de la page montre les champs de fichier, cachés derrière un bouton compris.
 - `lire_fichier` lit aussi le texte d'un PDF, dans un processus à part (20 s, 1 Go, 50 pages au plus) : un PDF piégé ne bloque pas le moteur, rien n'y est exécuté, et son texte reste une donnée externe.
