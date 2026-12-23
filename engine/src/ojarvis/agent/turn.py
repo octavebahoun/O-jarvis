@@ -38,11 +38,6 @@ class AgentTurn:
         return url.strip().rstrip("/") in self.known_urls
 
 
-class ShellOnlyError(EngineError):
-    status_code = 403
-    code = "shell_only"
-
-
 class ChromeAwayError(EngineError):
     status_code = 403
     code = "chrome_away"

@@ -146,7 +146,7 @@ def test_a_page_of_a_server_jarvis_started_is_a_read(tmp_path: Path) -> None:
     args = owned.parse({"adresse": "http://localhost:5173/"})
     assert owned.level_for(args) == Level.LIRE
     assert foreign.level_for(args) == Level.AGIR  # un autre port : ta validation
-    assert owned.shell_only
+    assert owned.terminal_tool
     assert (
         owned.describe(args)
         == "Regarder la page http://localhost:5173/ (capture lue par un modèle en ligne)"

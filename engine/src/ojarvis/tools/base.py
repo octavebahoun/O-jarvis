@@ -117,8 +117,10 @@ class Tool[A: ToolArgs](ABC):
     #: Contrôle du PC (applications, écran, gestion de fichiers) : désactivé par défaut,
     #: tu l'actives dans Réglages.
     os_control: ClassVar[bool] = False
-    #: Mode shell seulement (lancer une commande) : jamais proposé ni accepté ailleurs.
-    shell_only: ClassVar[bool] = False
+    #: Vient du terminal (commande, sudo, page locale, impasses) : proposé partout comme les
+    #: autres, mais écrit au journal même quand il ne fait que lire, et la fin de sa sortie
+    #: est montrée.
+    terminal_tool: ClassVar[bool] = False
     #: Voit et agit dans ton Chrome par l'extension d'O-jarvis : seulement quand elle est branchée.
     chrome_tab: ClassVar[bool] = False
     #: Son résultat est une image : proposé et accepté seulement là où elle s'affiche
@@ -201,7 +203,6 @@ class ToolRegistry:
         *,
         max_level: Level,
         os_control: bool = True,
-        shell_mode: bool = False,
         chrome: bool = False,
         channel: str = "app",
     ) -> list[ToolSpec]:
@@ -210,7 +211,6 @@ class ToolRegistry:
             for t in self._tools.values()
             if t.level <= max_level
             and (os_control or not t.os_control)
-            and (shell_mode or not t.shell_only)
             and (chrome or not t.chrome_tab)
             and (channel in SHOWS_IMAGES or not t.shows_image)
         ]

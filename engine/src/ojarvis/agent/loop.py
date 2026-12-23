@@ -44,10 +44,9 @@ from ojarvis.agent.rules import (
     PLAN_PENDING,
     PLAN_STARTED,
     PLAN_STATES,
-    SHELL_ONLY,
     SHELL_RULES,
 )
-from ojarvis.agent.turn import AgentTurn, CallOutcome, ChromeAwayError, ShellOnlyError
+from ojarvis.agent.turn import AgentTurn, CallOutcome, ChromeAwayError
 from ojarvis.core.errors import ConflictError, EngineError, InvalidInputError, NotFoundError
 from ojarvis.core.logs import get_logger
 from ojarvis.events.bus import EventBus
@@ -186,11 +185,10 @@ class Agent:
         terminal = NO_TERMINAL if shell_folder is None else SHELL_RULES.format(folder=shell_folder)
         return f"{AGENT_RULES}\n\n{terminal}\n\n{os_control}"
 
-    def specs(self, *, shell_mode: bool = False, away: bool = False) -> list[ToolSpec]:
+    def specs(self, *, away: bool = False) -> list[ToolSpec]:
         specs = self._gate.registry.specs(
             max_level=Level.DETRUIRE,
             os_control=self._gate.os_control(),
-            shell_mode=shell_mode,
             chrome=self._gate.chrome() and not away,
             channel=delivery_channel.get(),
         )
@@ -269,11 +267,9 @@ class Agent:
         return PlanIn(titre=plan_in.titre, etapes=[before, *plan_in.etapes[:-1], after])
 
     def _require_shell(self, name: str, turn: AgentTurn) -> None:
-        """Hors du mode shell, une commande n'est ni lancée ni proposée, même si le modèle
+        """Tes onglets Chrome ne se touchent que quand tu es devant ton PC, même si le modèle
         appelle l'outil sans l'avoir vu, ou le glisse dans un plan."""
         registry = self._gate.registry
-        if not turn.shell and name in registry and registry.get(name).shell_only:
-            raise ShellOnlyError(SHELL_ONLY.format(tool=name))
         if turn.away and name in registry and registry.get(name).chrome_tab:
             raise ChromeAwayError(CHROME_AWAY.format(tool=name))
 
@@ -374,7 +370,7 @@ class Agent:
             "status": "done",
             "source": output.source,
         }
-        if self._gate.registry.get(call.name).shell_only:
+        if self._gate.registry.get(call.name).terminal_tool:
             # Le terminal montre la fin de la sortie ; le modèle, lui, la lit en entier.
             event["output"] = REDACTOR.redact(output.text[-OUTPUT_PREVIEW_CHARS:])
         if isinstance(output.data, dict) and output.data.get("sudo"):

@@ -109,15 +109,14 @@ def test_an_impasse_can_be_deleted_like_any_memory(
     assert client.get("/v1/memory", params={"kind": "impasse"}).json() == []
 
 
-def test_the_impasse_tools_exist_only_in_shell_mode(
+def test_the_impasse_tools_work_outside_shell_mode_too(
     client: TestClient, llm: dict[str, FakeProvider], projects: Path
 ) -> None:
     del projects
     llm["deepseek"]._script = calling("noter_impasse", NOTE)
     events = read_sse(client.post("/v1/chat", json={"text": "Note l'impasse."}).text)
-    failed = [d for e, d in events if e == "tool" and d["status"] == "failed"]
-    assert "mode shell" in failed[0]["error"]
-    assert client.get("/v1/memory", params={"kind": "impasse"}).json() == []
+    assert not [d for e, d in events if e == "tool" and d["status"] == "failed"]
+    assert len(client.get("/v1/memory", params={"kind": "impasse"}).json()) == 1
 
 
 def test_impasses_that_look_alike_stay_apart(client: TestClient, services: Services) -> None:
