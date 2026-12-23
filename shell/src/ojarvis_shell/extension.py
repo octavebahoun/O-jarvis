@@ -23,10 +23,12 @@ from ojarvis.extension import Added, Lent
 from ojarvis.tools.base import Tool
 from ojarvis.tools.code import ListCapabilities
 from ojarvis.tools.screen import LookAtScreen
+from ojarvis.tools.windows import WriteWindow
 
 from ojarvis_shell.agent.review import CodeReviewer
 from ojarvis_shell.api import routes_chrome, routes_screen
 from ojarvis_shell.chrome.bridge import ChromeBridge
+from ojarvis_shell.desktop.field_keys import FieldTypist
 from ojarvis_shell.desktop.film import Filmer
 from ojarvis_shell.desktop.locate import Locator, ScreenMarks
 from ojarvis_shell.desktop.pointer import PortalPointer
@@ -98,7 +100,7 @@ async def attach(lent: Lent) -> Added:
         ClickInApp(lent.router, pointer, locator, pointer, lent.screen_mode, grab=screen),
         FilmScreen(filmer, lent.screen_mode),
         EditFile(),
-        # Proposés seulement en mode shell ; journaux et captures dans l'état du moteur.
+        # Partout, comme les autres outils ; journaux et captures dans l'état du moteur.
         RunCommand(lent.home, log_dir=shell_dir, sessions=servers),
         LookAtPage(
             lent.router,
@@ -116,6 +118,10 @@ async def attach(lent: Lent) -> Added:
     ]
     for tool in tools:
         lent.tools.register(tool)
+    # Écrire dans un champ GTK 4 d'une ligne : seul le clavier du portail y arrive.
+    writer = lent.tools.get(WriteWindow.name) if WriteWindow.name in lent.tools else None
+    if isinstance(writer, WriteWindow):
+        writer.typist = FieldTypist(pointer)
     capabilities = lent.tools.get("lister_capacites")
     if isinstance(capabilities, ListCapabilities):
         capabilities.hide(lambda item: item["chrome_tab"] and not chrome.connected())

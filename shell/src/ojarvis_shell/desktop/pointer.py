@@ -42,6 +42,8 @@ GLIDE_STEPS = 15
 SUPER = 0xFFEB
 RETURN = 0xFF0D
 ESCAPE = 0xFF1B
+CONTROL = 0xFFE3
+END = 0xFF57
 #: Le temps entre deux lettres tapées dans la recherche de GNOME.
 TYPE_PAUSE_S = 0.03
 #: Le temps laissé pour répondre à la fenêtre d'autorisation de GNOME.
@@ -86,7 +88,15 @@ class Check:
     failure: str
 
 
-KeyStep = Key | Text | Pause | Check
+@dataclass(frozen=True, slots=True)
+class Chord:
+    """Une touche tapée pendant qu'une autre est tenue (Ctrl+A : tout sélectionner)."""
+
+    held: int
+    keysym: int
+
+
+KeyStep = Key | Chord | Text | Pause | Check
 
 
 class Keyboard(Protocol):
@@ -166,6 +176,8 @@ class PortalPointer:
             for step in steps:
                 if isinstance(step, Key):
                     await remote.tap(step.keysym)
+                elif isinstance(step, Chord):
+                    await remote.chord(step.held, step.keysym)
                 elif isinstance(step, Text):
                     for char in step.text:
                         await remote.tap(keysym(char))
@@ -303,6 +315,13 @@ class _Remote:
     async def tap(self, key: int) -> None:
         await self._notify("NotifyKeyboardKeysym", "oa{sv}iu", key, 1)
         await self._notify("NotifyKeyboardKeysym", "oa{sv}iu", key, 0)
+
+    async def chord(self, held: int, key: int) -> None:
+        await self._notify("NotifyKeyboardKeysym", "oa{sv}iu", held, 1)
+        try:
+            await self.tap(key)
+        finally:
+            await self._notify("NotifyKeyboardKeysym", "oa{sv}iu", held, 0)
 
 
 async def _send(router: Any, message: Any) -> Any:

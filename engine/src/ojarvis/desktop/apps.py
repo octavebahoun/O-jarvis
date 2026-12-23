@@ -23,7 +23,7 @@ import shlex
 import shutil
 import signal
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -259,8 +259,9 @@ def find(apps: dict[str, AppEntry], query: str) -> AppEntry:
     return best[1]
 
 
-async def launch(entry: AppEntry) -> int:
-    """Ouvre l'application (détachée de Jarvis) ; rend le numéro du lanceur."""
+async def launch(entry: AppEntry, env: Mapping[str, str] | None = None) -> int:
+    """Ouvre l'application (détachée de Jarvis) ; rend le numéro du lanceur. `env` : tout
+    l'environnement de l'application (None : celui de Jarvis)."""
     launcher = shutil.which("gtk-launch")
     if launcher is None:
         raise UnavailableError("gtk-launch absent : impossible d'ouvrir une application.")
@@ -272,6 +273,7 @@ async def launch(entry: AppEntry) -> int:
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True,
+        env=dict(env) if env is not None else None,
     )
     code = await asyncio.wait_for(process.wait(), 15)
     if code != 0:

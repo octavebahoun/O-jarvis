@@ -219,11 +219,9 @@ def test_the_folder_must_be_in_the_home_and_not_a_secret_one(home: Path) -> None
             tool.level_for(tool.parse({"commande": "ls", "dossier": folder}))
 
 
-def test_the_tool_is_only_offered_in_shell_mode(home: Path) -> None:
+def test_the_tool_is_offered_everywhere(home: Path) -> None:
     registry = ToolRegistry([tool_for(home)])
-    assert registry.specs(max_level=Level.DETRUIRE) == []
-    shell_specs = registry.specs(max_level=Level.DETRUIRE, shell_mode=True)
-    assert [s.name for s in shell_specs] == ["executer_commande"]
+    assert [s.name for s in registry.specs(max_level=Level.DETRUIRE)] == ["executer_commande"]
 
 
 # --------------------------------------------------------------------------- ouvrir le mode shell
@@ -283,7 +281,8 @@ async def test_open_shell_refuses_secret_folders_and_needs_a_terminal(home: Path
 
 def test_open_shell_is_offered_in_the_app(home: Path) -> None:
     registry = ToolRegistry([tool_for(home), OpenShell(home)])
-    assert [s.name for s in registry.specs(max_level=Level.DETRUIRE)] == ["ouvrir_mode_shell"]
+    offered = [s.name for s in registry.specs(max_level=Level.DETRUIRE)]
+    assert offered == ["executer_commande", "ouvrir_mode_shell"]
 
 
 def test_the_client_refuses_a_folder_outside_the_home(
@@ -360,4 +359,4 @@ async def test_jarvis_proposes_sudo_and_never_runs_it(home: Path) -> None:
         "why": "Mesurer le disque.",
     }
     assert tool.level == Level.LIRE  # il ne lance rien
-    assert tool.shell_only
+    assert tool.terminal_tool

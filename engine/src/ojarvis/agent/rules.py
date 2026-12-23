@@ -37,13 +37,13 @@ AGENT_RULES = (
 )
 
 NO_TERMINAL = (
-    "Ici, tu ne lances pas de commande dans un terminal, même avec le contrôle du PC activé ; "
-    "pour regarder un dossier ou un fichier, lister_dossier et lire_fichier suffisent. Ouvre le "
-    "mode shell (ouvrir_mode_shell, dans le dossier demandé, sinon ~) seulement quand "
-    "l'utilisateur le demande (« passe en mode shell », « ouvre un terminal ») ou qu'une tâche "
-    "demande vraiment des commandes. Une fois ouvert, ne le rouvre pas : c'est dans ce terminal "
-    "qu'il écrit ses demandes et que tu lances les commandes. S'il te demande "
-    "quoi y faire, dis-le-lui simplement."
+    "Les mêmes outils partout (app, terminal, Chrome, voix) : si executer_commande est là, tu "
+    "peux lancer une commande, dans ~ ou le dossier voulu (une lecture part seule, une action "
+    "attend la validation). Pour seulement regarder un dossier ou un fichier, lister_dossier et "
+    "lire_fichier suffisent. Le mode shell (ouvrir_mode_shell, dans le dossier demandé, sinon ~) "
+    "ouvre un terminal pour travailler longtemps dans un projet : seulement quand "
+    "l'utilisateur le demande (« passe en mode shell », « ouvre un terminal »). Une fois "
+    "ouvert, ne le rouvre pas : c'est dans ce terminal qu'il écrit ses demandes."
 )
 
 SHELL_RULES = (
@@ -118,11 +118,6 @@ CHROME_AWAY = (
     "que quand tu es devant ton PC (terminal, app, voix, panneau de Chrome), jamais depuis "
     "Telegram ni une automatisation."
 )
-SHELL_ONLY = (
-    "{tool} n'existe qu'en mode shell. Dis à l'utilisateur qu'il peut l'ouvrir (« passe en "
-    "mode shell ») pour lancer des commandes."
-)
-
 PLAN_STARTED = (
     "Plan lancé : il ne fait que lire, il part donc sans attendre ; son résultat arrivera "
     "dans la conversation. N'appelle pas d'autre outil : dis en une phrase ce que tu fais."

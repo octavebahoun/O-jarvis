@@ -76,7 +76,21 @@ SENSITIVE_DIRS = (
     ".config/gcloud",
     ".config/gh",
 )
-SENSITIVE_NAMES = (".env", ".netrc", ".git-credentials", ".pgpass", "credentials.json")
+#: Les historiques de terminal et de consoles : une clé tapée un jour (« export CLE=… ») y reste.
+SENSITIVE_NAMES = (
+    ".env",
+    ".netrc",
+    ".git-credentials",
+    ".pgpass",
+    "credentials.json",
+    ".bash_history",
+    ".zsh_history",
+    ".python_history",
+    ".psql_history",
+    ".mysql_history",
+    ".sqlite_history",
+    ".node_repl_history",
+)
 SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
 
 

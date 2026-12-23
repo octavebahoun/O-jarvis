@@ -57,7 +57,7 @@ class LookAtPage(Tool[PageArgs]):
     )
     Args: ClassVar[type[ToolArgs]] = PageArgs
     level: ClassVar[Level] = Level.AGIR
-    shell_only: ClassVar[bool] = True
+    terminal_tool: ClassVar[bool] = True
 
     def __init__(
         self,

@@ -30,6 +30,7 @@ def test_os_control_is_off_by_default_and_gated(client: TestClient, services: Se
     assert "regarder_ecran" not in names
     assert "montrer_ecran" not in names
     assert "ouvrir_adresse" not in names
+    assert "lire_fenetre" not in names
     catalog = {t["name"]: t for t in client.get("/v1/tools").json()}
     assert catalog["ouvrir_application"]["level"] == 2
     assert catalog["ouvrir_adresse"]["level"] == 2
@@ -38,6 +39,10 @@ def test_os_control_is_off_by_default_and_gated(client: TestClient, services: Se
     assert catalog["montrer_ecran"]["level"] == 1
     assert catalog["montrer_ecran"]["os_control"] is True
     assert catalog["ouvrir_application"]["os_control"] is True
+    assert catalog["lire_fenetre"]["level"] == 1
+    assert catalog["lire_fenetre"]["os_control"] is True
+    assert catalog["relancer_lisible"]["level"] == 2
+    assert catalog["relancer_lisible"]["os_control"] is True
 
 
 def test_changing_the_os_permission_is_written_to_the_journal(client: TestClient) -> None:

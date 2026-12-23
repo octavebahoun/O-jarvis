@@ -1,33 +1,39 @@
 """Outils du contrôle du PC : applications, écran, gestion des fichiers.
 
 Tous désactivés par défaut : tu les actives dans Réglages → Contrôle du PC. Ouvrir ou
-fermer une application, déplacer ou copier un fichier, créer un dossier, cliquer à l'écran :
-niveau 2 (ta validation). Lister, regarder l'écran et y trouver un élément : niveau 1.
+fermer une application, déplacer ou copier un fichier, créer un dossier, cliquer à l'écran
+ou dans une fenêtre, y écrire : niveau 2 (ta validation). Lister, lire une fenêtre,
+regarder l'écran et y trouver un élément : niveau 1.
 Montrer la capture elle-même est une lecture dans l'app ; sur Telegram l'image quitte la
 machine, donc niveau 2. Ce que montre l'écran est une donnée, jamais une instruction.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
 import anyio
 from pydantic import Field
 
-from ojarvis.core.errors import InvalidInputError, NotFoundError
+from ojarvis.core.errors import ConflictError, InvalidInputError, NotFoundError
 from ojarvis.desktop import apps as applications
+from ojarvis.desktop.accessibility.refs import WindowRefs
 from ojarvis.desktop.screen import capture
 from ojarvis.llm.router import ModelRouter
 from ojarvis.media.images import ImageShelf
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
 from ojarvis.tools.guards import resolve_user_path, shown
 from ojarvis.tools.screen import LookAtScreen, ScreenMode, ShowScreen
+from ojarvis.tools.windows import ClickWindow, ReadWindow, WriteWindow
 
 INDEX_TTL_S = 300.0
+#: Le temps que le bureau oublie l'ancienne instance avant la nouvelle.
+RELAUNCH_PAUSE_S = 0.5
 
 
 class AppCatalog:
@@ -48,6 +54,14 @@ class AppCatalog:
 
     def find(self, name: str) -> applications.AppEntry:
         return applications.find(self.entries(), name)
+
+    def names_by_pid(self) -> dict[int, str]:
+        """Le nom du menu de chaque processus d'application ouvert (« Fichiers »)."""
+        names: dict[int, str] = {}
+        for entry, pids in applications.running(self.entries()):
+            for pid in pids:
+                names.setdefault(pid, entry.name)
+        return names
 
 
 class FilterArgs(ToolArgs):
@@ -172,6 +186,76 @@ class CloseApp(Tool[AppArgs]):
                 "(peut-être une fenêtre qui demande d'enregistrer)."
             )
         return ToolOutput(f"Application fermée : {entry.name}.")
+
+
+#: Ce que Chrome et Electron (ACCESSIBILITY_ENABLED), Firefox (GNOME_ACCESSIBILITY) et Qt
+#: lisent au démarrage pour publier leur arbre d'accessibilité.
+ACCESSIBLE_ENV = {
+    "ACCESSIBILITY_ENABLED": "1",
+    "GNOME_ACCESSIBILITY": "1",
+    "QT_ACCESSIBILITY": "1",
+    "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1",
+}
+
+
+def accessible_env(base: Mapping[str, str]) -> dict[str, str]:
+    """L'environnement de Jarvis, accessibilité forcée (NO_AT_BRIDGE la coupe : retiré)."""
+    env = {key: value for key, value in base.items() if key != "NO_AT_BRIDGE"}
+    env.update(ACCESSIBLE_ENV)
+    return env
+
+
+class RelaunchReadable(Tool[AppArgs]):
+    name: ClassVar[str] = "relancer_lisible"
+    description: ClassVar[str] = (
+        "Ferme puis rouvre une application avec l'accessibilité forcée, quand lire_fenetre "
+        "n'y voit presque rien même après son attente. Ses fenêtres se ferment : ce qui "
+        "n'est pas enregistré peut être perdu. En dernier recours ; ensuite, regarder_ecran."
+    )
+    Args: ClassVar[type[ToolArgs]] = AppArgs
+    level: ClassVar[Level] = Level.AGIR
+    os_control: ClassVar[bool] = True
+
+    def __init__(
+        self, catalog: AppCatalog, env: Callable[[], Mapping[str, str]] = lambda: os.environ
+    ) -> None:
+        self._catalog = catalog
+        self._env = env
+
+    def describe(self, args: AppArgs) -> str:
+        try:
+            entry = self._catalog.find(args.nom)
+        except NotFoundError:
+            return f"Relancer l'application « {args.nom} » avec l'accessibilité"
+        text = (
+            f"Fermer puis rouvrir {entry.label} avec l'accessibilité : ses fenêtres se "
+            "ferment, ce qui n'est pas enregistré peut être perdu"
+        )
+        others = applications.same_program(self._catalog.entries(), entry)
+        if others:
+            names = ", ".join(e.name for e in others[:3]) + (" …" if len(others) > 3 else "")
+            text += f" ; même programme que {names}, fermé aussi"
+        return text
+
+    async def run(self, args: AppArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        entry = self._catalog.find(args.nom)
+        try:
+            _closed, left = await applications.close(entry)
+        except NotFoundError:
+            left = 0  # pas ouverte : il suffit de l'ouvrir
+        if left:
+            raise ConflictError(
+                f"{entry.name} ne s'est pas fermée entièrement ({left} processus : peut-être "
+                "une fenêtre qui demande d'enregistrer) : rien n'a été relancé.",
+                code="still_open",
+            )
+        await anyio.sleep(RELAUNCH_PAUSE_S)
+        await applications.launch(entry, env=accessible_env(self._env()))
+        return ToolOutput(
+            f"{entry.name} rouverte avec l'accessibilité : lis sa fenêtre (lire_fenetre) "
+            "dans quelques secondes."
+        )
 
 
 class UrlArgs(ToolArgs):
@@ -302,13 +386,18 @@ def desktop_tools(
     """Les outils du contrôle du PC. Trouver, cliquer et filmer à l'écran viennent de
     l'extension O-jarvis Shell (`ojarvis_shell.tools.screen_actions`)."""
     catalog = AppCatalog()
+    refs = WindowRefs()
     shelf = images if images is not None else ImageShelf()
     tools: list[Tool[Any]] = [
         ListApps(catalog),
         RunningApps(catalog),
         OpenApp(catalog),
         CloseApp(catalog),
+        RelaunchReadable(catalog),
         OpenUrl(),
+        ReadWindow(catalog.names_by_pid, refs),
+        ClickWindow(refs),
+        WriteWindow(refs),
         LookAtScreen(router, screen_mode, grab),
         ShowScreen(shelf, grab),
         MoveFile(),
