@@ -12,14 +12,16 @@ from __future__ import annotations
 import shutil
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, ClassVar
+from contextlib import AbstractContextManager
+from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
 import anyio
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ojarvis.core.errors import InvalidInputError, NotFoundError
 from ojarvis.desktop import apps as applications
+from ojarvis.desktop import atspi
 from ojarvis.desktop.screen import capture
 from ojarvis.llm.router import ModelRouter
 from ojarvis.media.images import ImageShelf
@@ -292,17 +294,190 @@ class MakeDir(Tool[DirArgs]):
         return ToolOutput(f"Dossier prêt : {shown(path, ctx.home)}")
 
 
+# --- accessibilité (AT-SPI) : lire l'arbre d'une application, agir par numéro ---------------
+
+BusOpener = Callable[[], AbstractContextManager[atspi.Bus]]
+
+
+class TreeArgs(ToolArgs):
+    application: str = Field(
+        default="",
+        max_length=120,
+        description=(
+            "Nom de l'application (ex. « xfce4-terminal », « gedit »), mot du titre de sa "
+            "fenêtre, ou son pid. Vide : liste les applications lisibles."
+        ),
+    )
+    maximum: int = Field(
+        default=120, ge=10, le=400, description="Nombre maximal d'éléments numérotés."
+    )
+
+
+class ReadA11yTree(Tool[TreeArgs]):
+    name: ClassVar[str] = "lire_arbre_accessibilite"
+    description: ClassVar[str] = (
+        "Lit l'arbre d'accessibilité (AT-SPI) d'une application ouverte : ses fenêtres et ses "
+        "éléments où agir (menus, entrées de menu, boutons, cases, champs, onglets), "
+        "numérotés #1, #2… avec un snapshot_id. Plus fiable que l'écran : à utiliser d'abord "
+        "pour cliquer dans une application. Ensuite agir_sur_element avec ce snapshot_id et "
+        "le numéro. Les entrées d'un menu n'apparaissent souvent qu'une fois le menu ouvert : "
+        "ouvre le menu, puis relis l'arbre pour avoir leurs numéros. Sans application : liste "
+        "les applications lisibles (nom, pid, fenêtres)."
+    )
+    Args: ClassVar[type[ToolArgs]] = TreeArgs
+    level: ClassVar[Level] = Level.LIRE
+    os_control: ClassVar[bool] = True
+
+    def __init__(self, snapshots: atspi.SnapshotStore, opener: BusOpener = atspi.open_bus):
+        self._snapshots = snapshots
+        self._opener = opener
+
+    def describe(self, args: TreeArgs) -> str:
+        if not args.application:
+            return "Lister les applications lisibles par l'accessibilité"
+        return f"Lire l'arbre d'accessibilité de « {args.application} »"
+
+    def _read(self, args: TreeArgs) -> ToolOutput:
+        with self._opener() as bus:
+            if not args.application:
+                apps = atspi.list_apps(bus)
+                lines = [f"- {a.label()}" for a in apps]
+                return ToolOutput(
+                    "Applications lisibles :\n" + ("\n".join(lines) or "(aucune)"),
+                    {"applications": len(apps)},
+                    external=True,
+                    source="accessibilite",
+                )
+            app = atspi.find_app(bus, args.application)
+            snapshot = atspi.read_tree(bus, app, max_elements=args.maximum)
+        self._snapshots.add(snapshot)
+        return ToolOutput(
+            snapshot.text(),
+            {
+                "snapshot_id": snapshot.id,
+                "application": app.name,
+                "pid": app.pid,
+                "elements": len(snapshot.elements),
+            },
+            external=True,
+            source="accessibilite",
+        )
+
+    async def run(self, args: TreeArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        return await anyio.to_thread.run_sync(self._read, args)
+
+
+class ElementActArgs(ToolArgs):
+    snapshot_id: str = Field(
+        min_length=6, max_length=40, description="Le snapshot_id du relevé lu juste avant."
+    )
+    numero: int = Field(ge=1, le=10_000, description="Numéro #N de l'élément dans ce relevé.")
+
+    @field_validator("numero", mode="before")
+    @classmethod
+    def _sans_diese(cls, value: Any) -> Any:
+        # Le modèle recopie parfois « #2 » tel que la liste l'affiche.
+        if isinstance(value, str):
+            return value.strip().lstrip("#").strip()
+        return value
+
+    action: Literal["cliquer", "taper", "focus"] = Field(
+        default="cliquer",
+        description=(
+            "cliquer : déclenche l'action de l'élément (ouvrir un menu, choisir une entrée, "
+            "presser un bouton, cocher) ; taper : remplace le contenu d'un champ par « texte » ; "
+            "focus : donne le focus."
+        ),
+    )
+    texte: str | None = Field(
+        default=None, max_length=4000, description="Texte à écrire (action « taper »)."
+    )
+
+
+def _short(text: str, limit: int = 60) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+class ActOnElement(Tool[ElementActArgs]):
+    name: ClassVar[str] = "agir_sur_element"
+    description: ClassVar[str] = (
+        "Agit sur un élément d'une application désigné par son numéro dans un relevé "
+        "lire_arbre_accessibilite (snapshot_id + numéro) : clic sans bouger la souris, texte "
+        "dans un champ, ou focus. L'élément est revérifié juste avant ; s'il a changé, relis "
+        "l'arbre. Après chaque action (un menu qui s'ouvre, une fenêtre qui change), relis "
+        "l'arbre avant la suivante."
+    )
+    Args: ClassVar[type[ToolArgs]] = ElementActArgs
+    level: ClassVar[Level] = Level.AGIR
+    os_control: ClassVar[bool] = True
+
+    def __init__(self, snapshots: atspi.SnapshotStore, opener: BusOpener = atspi.open_bus):
+        self._snapshots = snapshots
+        self._opener = opener
+
+    def level_for(self, args: ElementActArgs) -> Level:
+        element = self._snapshots.peek(args.snapshot_id, args.numero)
+        texts = [args.texte or ""] + ([element.name] if element else [])
+        if any(atspi.RISKY.search(t) for t in texts):
+            return Level.DETRUIRE
+        return Level.AGIR
+
+    def describe(self, args: ElementActArgs) -> str:
+        element = self._snapshots.peek(args.snapshot_id, args.numero)
+        if element is None:
+            target = f"l'élément #{args.numero} (relevé {args.snapshot_id})"
+        else:
+            snapshot_app = self._app_label(args.snapshot_id)
+            target = f"#{element.number} {element.role} {element.label()}{snapshot_app}"
+        if args.action == "taper":
+            return f"Écrire « {_short(args.texte or '')} » dans {target}"
+        if args.action == "focus":
+            return f"Donner le focus à {target}"
+        return f"Cliquer sur {target}"
+
+    def _app_label(self, snapshot_id: str) -> str:
+        try:
+            app = self._snapshots.get(snapshot_id).app
+        except InvalidInputError:
+            return ""
+        pid = f", pid {app.pid}" if app.pid is not None else ""
+        return f" dans {app.name}{pid}"
+
+    def _act(self, args: ElementActArgs) -> ToolOutput:
+        snapshot = self._snapshots.get(args.snapshot_id)
+        element = snapshot.elements.get(args.numero)
+        if element is None:
+            raise atspi.StaleElementError(
+                f"Pas d'élément #{args.numero} dans le relevé {args.snapshot_id}."
+            )
+        with self._opener() as bus:
+            result = atspi.act(bus, element, args.action, text=args.texte, app=snapshot.app)
+        time.sleep(0.3)  # le temps qu'un menu s'ouvre ou qu'une fenêtre change
+        return ToolOutput(
+            result.text + ". L'application a pu changer : relis l'arbre "
+            "(lire_arbre_accessibilite) avant l'action suivante.",
+            {"ok": result.ok, "snapshot_id": snapshot.id, "numero": element.number},
+        )
+
+    async def run(self, args: ElementActArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        return await anyio.to_thread.run_sync(self._act, args)
+
+
 def desktop_tools(
     router: ModelRouter,
     screen_mode: Callable[[], ScreenMode],
     *,
     images: ImageShelf | None = None,
     grab: Callable[[], Awaitable[bytes]] = capture,
+    a11y: BusOpener = atspi.open_bus,
 ) -> list[Tool[Any]]:
     """Les outils du contrôle du PC. Trouver, cliquer et filmer à l'écran viennent de
     l'extension O-jarvis Shell (`ojarvis_shell.tools.screen_actions`)."""
     catalog = AppCatalog()
     shelf = images if images is not None else ImageShelf()
+    snapshots = atspi.SnapshotStore()
     tools: list[Tool[Any]] = [
         ListApps(catalog),
         RunningApps(catalog),
@@ -314,5 +489,8 @@ def desktop_tools(
         MoveFile(),
         CopyFile(),
         MakeDir(),
+        # Accessibilité : lire l'arbre d'une application, puis agir par numéro.
+        ReadA11yTree(snapshots, a11y),
+        ActOnElement(snapshots, a11y),
     ]
     return tools
